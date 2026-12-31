@@ -1,0 +1,1397 @@
+openapi: 3.1.0
+info:
+  title: Secret Vault Gateway API
+  version: 0.1.0
+  summary: Local-only loopback secret & credential gateway (REST + Streamable HTTP MCP)
+  description: |
+    A **local-only secret and credential gateway** designed for personal developer workflows and AI agent collaboration (pure Rust + Axum + SQLite AES-256-GCM envelope encryption, with co-located Vaultwarden E2E bidirectional sync).
+
+    ### Getting Started
+    - **Loopback only**: Host port is strictly bound to `127.0.0.1:4789`. The `Host` header must match `127.0.0.1`, `localhost`, `[::1]`, `::1`, or `vault-gateway`; any other host returns `403 Forbidden`.
+    - **Bypass local proxies**: If your shell exports `HTTP_PROXY` / `HTTPS_PROXY`, always pass **`--noproxy '*'`** when calling `curl`.
+    - **Optional Bearer token**: Leaving `GATEWAY_API_TOKEN` empty allows unauthenticated loopback access. When set to a non-empty value, every endpoint except `GET /health` requires `Authorization: Bearer <token>`.
+    - **High-sensitivity entries**: Insert root or production credentials directly via local `curl` (`POST /api/secrets`) so plaintext never enters an AI chat transcript.
+    - **Live spec**: Fetch this document from a running gateway at `GET http://127.0.0.1:4789/openapi.yaml`.
+
+    ### Access Policy (`ai_policy`) & Approval Mode (`APPROVAL_MODE`)
+    | Value | Meaning | Read Behavior (`POST /api/secrets/{id}/get`) |
+    | --- | --- | --- |
+    | `ask` *(default)* | Confirm before reading | Returns `status: "needs_user_confirmation"` when `user_confirmed=false`. When `true`: returns plaintext (`decision: "chat_confirmed"`) in `chat` mode, or creates a pending approval ticket (`status: "pending_approval"`) in `approve` mode unless an active lease matches (`decision: "lease"`). |
+    | `auto` | Autonomous read | Returns plaintext directly (`decision: "auto"`) without `user_confirmed` and logs an audit entry. Promoting an item to `auto` requires `user_confirmed: true`. |
+    | `deny` | AI access blocked | Hidden from default list/search (use `include_denied=true` for zero-plaintext metadata); read calls always return `status: "denied"` (HTTP `200`). |
+
+    ### Typical Workflow
+    1. **Save**: `POST /api/secrets` (`title` plus at least one of `content`, `fields`, or `files`; never put raw secrets in `title`, `description`, or `tags`).
+    2. **Discover (zero plaintext)**: `GET /api/secrets` or `GET /api/secrets/search?q=keywords`.
+    3. **Confirm & read**: Check metadata, then call `POST /api/secrets/{id}/get` (`ask` items require user consent and `user_confirmed: true`).
+    4. **Audit & expiry**: `GET /api/audits` and `GET /api/secrets/expiring?days=30` (both zero plaintext).
+
+servers:
+  - url: http://127.0.0.1:4789
+    description: Local loopback gateway (default)
+
+tags:
+  - name: System & Docs
+    description: Health checks and embedded OpenAPI specification
+  - name: Secrets
+    description: Freeform encrypted creation, zero-plaintext search/listing, gated retrieval, update, delete, and expiration alerts
+  - name: Approvals & Leases
+    description: Approval tickets and JIT temporary leases (active when APPROVAL_MODE=approve)
+  - name: Audits
+    description: Zero-plaintext operation audit logs
+  - name: Vaultwarden Sync
+    description: Connectivity check and end-to-end encrypted bidirectional sync with the co-located Vaultwarden container
+  - name: MCP
+    description: Streamable HTTP MCP (JSON-RPC 2.0) endpoint for AI agents
+
+# Empty security object allows unauthenticated loopback access when GATEWAY_API_TOKEN is unset
+security:
+  - {}
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [System & Docs]
+      summary: Health check
+      description: |
+        Returns gateway status, secret count, approval mode, master key backend, and Vaultwarden configuration flag.
+        **Exempt from the `Host` allowlist and `GATEWAY_API_TOKEN` checks** so container health probes work cleanly.
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: Gateway is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+                service: secret-vault-gateway
+                secrets_count: 1
+                approval_mode: chat
+                key_backend: file
+                vaultwarden_configured: false
+                data_dir: /data
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /openapi.yaml:
+    get:
+      tags: [System & Docs]
+      summary: Fetch embedded OpenAPI 3.1 specification
+      description: Returns the embedded `openapi.yaml` document for Postman, Apifox, Insomnia, or Swagger Editor. Protected by `security_guard` (local `Host` allowlist and optional Bearer token).
+      operationId: getOpenApiSpec
+      responses:
+        '200':
+          description: OpenAPI YAML document
+          content:
+            application/yaml:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/secrets:
+    get:
+      tags: [Secrets]
+      summary: List all secrets (zero plaintext)
+      description: |
+        Lists secret metadata (**never includes plaintext `content`, `fields` values, or file bytes**), ordered by `updated_at` descending.
+        Supports filtering by `q`, `env`, `tag`, and `ai_policy`; hides `ai_policy=deny` items by default.
+        Pass `X-Client-Name` to identify the caller in audit logs (defaults to `http-client`).
+      operationId: listSecrets
+      parameters:
+        - $ref: '#/components/parameters/XClientName'
+        - $ref: '#/components/parameters/SearchQ'
+        - $ref: '#/components/parameters/SearchEnv'
+        - $ref: '#/components/parameters/SearchTag'
+        - $ref: '#/components/parameters/SearchAiPolicy'
+        - $ref: '#/components/parameters/SearchIncludeDenied'
+        - $ref: '#/components/parameters/SearchLimit'
+      responses:
+        '200':
+          description: Secret metadata list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSecretsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [Secrets]
+      summary: Save an encrypted secret
+      description: |
+        Encrypts and stores a freeform secret in SQLite (per-record random 256-bit DEK + AES-256-GCM envelope encryption, AAD-bound to the record ID).
+        - **Required fields**: Non-empty `title`, plus at least one of non-blank `content`, `fields` (at least one non-blank value), or `files` (at least one file).
+        - **Security note**: Never put raw passwords or tokens inside `title`, `description`, or `tags` (indexed in plaintext by FTS5).
+        - **Attachment limit**: Each file must be ≤ 10 MB decoded; `filename` is sanitized to its basename.
+        - **Vaultwarden push**: Pushes immediately only when `VW_EMAIL`/`VW_PASSWORD` are configured and `sync_to_vaultwarden=true`.
+      operationId: saveSecret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveSecretInput'
+            examples:
+              freeform:
+                summary: Freeform text secret (recommended)
+                value:
+                  title: Example DNS API Token
+                  description: Manages DNS records and cache purging for example.com (Zone:Read, DNS:Edit only)
+                  content: "Token: <YOUR_TOKEN>\nZone: example.com"
+                  tags: [dns, api]
+                  env: prod
+                  expires_at: '2027-01-01'
+                  ai_policy: ask
+                  sync_to_vaultwarden: false
+              with_file:
+                summary: Secret with SSH key / certificate attachment
+                value:
+                  title: Bastion SSH Key
+                  description: Ops jump host access key for troubleshooting
+                  fields:
+                    host: 192.0.2.10
+                    user: ops
+                  files:
+                    - filename: id_ed25519
+                      mime_type: text/plain
+                      encoding: utf8
+                      content: "-----BEGIN OPENSSH PRIVATE KEY-----\n<KEY>\n-----END OPENSSH PRIVATE KEY-----"
+                  tags: [ssh, ops]
+                  env: prod
+                  ai_policy: ask
+      responses:
+        '201':
+          description: Secret saved (metadata only; plaintext is never echoed back)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved, secret]
+                properties:
+                  saved:
+                    type: boolean
+                    const: true
+                  secret:
+                    $ref: '#/components/schemas/SecretMetadata'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/secrets/search:
+    get:
+      tags: [Secrets]
+      summary: Fuzzy CJK + English natural-language search (zero plaintext)
+      description: |
+        Combines SQLite FTS5 `trigram` matching with weighted metadata scoring to return ranked candidates (**zero plaintext**) and a `workflow_hint`.
+        When `q` is non-empty, results are sorted by `score` descending (tie-broken by `updated_at` descending); omitting `q` behaves like `GET /api/secrets`.
+      operationId: searchSecrets
+      parameters:
+        - $ref: '#/components/parameters/XClientName'
+        - $ref: '#/components/parameters/SearchQ'
+        - $ref: '#/components/parameters/SearchEnv'
+        - $ref: '#/components/parameters/SearchTag'
+        - $ref: '#/components/parameters/SearchAiPolicy'
+        - $ref: '#/components/parameters/SearchIncludeDenied'
+        - $ref: '#/components/parameters/SearchLimit'
+      responses:
+        '200':
+          description: Ranked search candidates (zero plaintext)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchSecretsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/secrets/expiring:
+    get:
+      tags: [Secrets]
+      summary: List expired or soon-expiring secrets (zero plaintext)
+      description: |
+        Returns metadata for records with `expiration_status` of `expired` or `expiring_soon`, sorted by `expires_at` ascending.
+        Note: This endpoint **includes `ai_policy=deny` items** (non-sensitive metadata only).
+      operationId: listExpiringSecrets
+      parameters:
+        - name: days
+          in: query
+          description: Lookahead window in days (clamped server-side to 1..=365)
+          schema:
+            type: integer
+            default: 30
+            minimum: 1
+            maximum: 365
+      responses:
+        '200':
+          description: Expired and expiring secret list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [within_days, total, items]
+                properties:
+                  within_days:
+                    type: integer
+                    example: 30
+                  total:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SecretListItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/secrets/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SecretId'
+
+    get:
+      tags: [Secrets]
+      summary: Describe a single secret (zero plaintext)
+      description: Returns metadata, expiration status, and days until expiry for the specified ID (**no plaintext**).
+      operationId: describeSecret
+      responses:
+        '200':
+          description: Secret metadata and expiration status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretListItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [Secrets]
+      summary: Update secret metadata or payload
+      description: |
+        Updates only supplied fields; omitted fields remain unchanged. Special merge rules:
+        - `content`: Passing `""` (or whitespace) **clears** `content`; omitting preserves it.
+        - `fields`: **Merges per key**; setting a key to `""` (or whitespace) **removes** that key.
+        - `files`: Providing an array **replaces** the entire attachment list.
+        - `expires_at`: Passing `""` **clears** the expiration date.
+        - **Safety gate**: Promoting a non-`auto` record to `ai_policy: "auto"` requires `user_confirmed: true` (otherwise `403 Forbidden` with a denial audit entry).
+      operationId: updateSecret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSecretInput'
+            examples:
+              extend_expiry:
+                summary: Update description and expiry date
+                value:
+                  description: Updated usage description
+                  expires_at: '2028-01-01'
+              promote_auto:
+                summary: Promote to auto after user approval
+                value:
+                  ai_policy: auto
+                  user_confirmed: true
+                  client_name: owner
+      responses:
+        '200':
+          description: Secret updated
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated, secret]
+                properties:
+                  updated:
+                    type: boolean
+                    const: true
+                  secret:
+                    $ref: '#/components/schemas/SecretMetadata'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+    delete:
+      tags: [Secrets]
+      summary: Delete a secret
+      description: |
+        Permanently removes the secret, its FTS5 index row, and any active temporary leases.
+        **Requires query parameter `user_confirmed=true`**; otherwise returns `403 Forbidden` and logs a denial audit entry.
+      operationId: deleteSecret
+      parameters:
+        - $ref: '#/components/parameters/XClientName'
+        - name: user_confirmed
+          in: query
+          required: true
+          description: Must be `true` to authorize deletion
+          schema:
+            type: boolean
+            default: false
+        - name: client_name
+          in: query
+          description: Caller identifier (takes precedence over `X-Client-Name`)
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Secret deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, id]
+                properties:
+                  deleted:
+                    type: boolean
+                    const: true
+                  id:
+                    type: string
+                    example: sec_0123456789abcdef
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/secrets/{id}/get:
+    post:
+      tags: [Secrets]
+      summary: Controlled secret retrieval
+      description: |
+        Evaluates the record's `ai_policy` and the gateway's `APPROVAL_MODE`, returning a `GetSecretOutcome` discriminated by `status`:
+        - `granted`: Released plaintext `content`, `fields`, and `files` (`decision` is `auto`, `chat_confirmed`, or `lease`).
+        - `needs_user_confirmation`: `ai_policy=ask` without `user_confirmed=true`; includes candidate metadata to show the user.
+        - `pending_approval`: Created an approval ticket under `APPROVAL_MODE=approve`; call `GET /api/approvals/{id}/collect` after approval.
+        - `denied`: `ai_policy=deny` blocks AI access.
+        - `not_found`: No record matches the ID.
+
+        All five outcomes return **HTTP `200 OK`** — callers must inspect the `status` field.
+      operationId: getSecret
+      parameters:
+        - $ref: '#/components/parameters/SecretId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetSecretInput'
+            example:
+              reason: Update DNS A record
+              user_confirmed: true
+              client_name: ai-agent
+      responses:
+        '200':
+          description: Policy decision outcome (branch on `status`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetSecretOutcome'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/approvals:
+    get:
+      tags: [Approvals & Leases]
+      summary: List approval tickets
+      description: Only populated when `APPROVAL_MODE=approve`. Automatically expires overdue `pending` tickets before listing.
+      operationId: listApprovals
+      parameters:
+        - name: limit
+          in: query
+          description: Max rows to return (clamped server-side to 1..=200)
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+      responses:
+        '200':
+          description: Approval tickets ordered by `created_at` descending
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApprovalRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/approvals/{id}/resolve:
+    post:
+      tags: [Approvals & Leases]
+      summary: Approve or deny a pending ticket
+      description: |
+        Resolves a `pending` ticket. When `decision=approved` and `lease_seconds > 0`, issues a JIT temporary lease for that caller so subsequent reads during the window succeed automatically.
+        Calling on an already-resolved ticket idempotently returns its current state.
+      operationId: resolveApproval
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Approval ticket ID (e.g. `apr_0123456789abcdef`)
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [approved, denied]
+                lease_seconds:
+                  type: integer
+                  default: 0
+                  minimum: 0
+                  description: Optional JIT lease duration in seconds (`0` = single collection only)
+            example:
+              decision: approved
+              lease_seconds: 600
+      responses:
+        '200':
+          description: Resolved approval ticket
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request]
+                properties:
+                  request:
+                    $ref: '#/components/schemas/ApprovalRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/approvals/{id}/collect:
+    get:
+      tags: [Approvals & Leases]
+      summary: Collect secret for an approved ticket
+      description: |
+        Returns `GetSecretOutcome` (HTTP `200`) based on ticket state:
+        - `approved` → `status: "granted"` (includes plaintext, `decision: "approved"`)
+        - `pending` → `status: "pending_approval"`
+        - `denied` / `expired` → `status: "denied"`
+        - missing → `status: "not_found"`
+      operationId: collectApproval
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Approval ticket ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Collection outcome (branch on `status`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetSecretOutcome'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/leases/revoke-all:
+    post:
+      tags: [Approvals & Leases]
+      summary: Revoke all active JIT leases
+      description: Immediately deletes all active temporary leases so subsequent `ask` reads require fresh confirmation/approval.
+      operationId: revokeAllLeases
+      responses:
+        '200':
+          description: Leases revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked:
+                    type: integer
+                    description: Number of revoked leases
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/audits:
+    get:
+      tags: [Audits]
+      summary: List audit logs (zero plaintext)
+      description: Returns save, list, search, read, update, delete, sync, and approval events ordered by `timestamp` descending (**never contains plaintext**).
+      operationId: listAudits
+      parameters:
+        - name: limit
+          in: query
+          description: Max rows to return (clamped server-side to 1..=500)
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 500
+      responses:
+        '200':
+          description: Audit log entries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditLogEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/vw/status:
+    get:
+      tags: [Vaultwarden Sync]
+      summary: Check local Vaultwarden connectivity & auth
+      description: Probes `VW_URL/alive` and verifies whether `VW_EMAIL` / `VW_PASSWORD` are configured and able to authenticate.
+      operationId: getVaultwardenStatus
+      responses:
+        '200':
+          description: Vaultwarden status report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VwStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/vw/sync:
+    post:
+      tags: [Vaultwarden Sync]
+      summary: Bidirectional E2E encrypted sync with Vaultwarden
+      description: |
+        Performs pure-Rust Bitwarden E2E crypto sync (PBKDF2-SHA256 / Argon2id, HKDF-Expand, AES-256-CBC + HMAC-SHA256).
+        Pulls preserve existing local AI descriptions, tags, env, `ai_policy`, and file attachments; newly pulled items receive `VW_DEFAULT_POLICY` (default `ask`).
+      operationId: syncVaultwarden
+      responses:
+        '200':
+          description: Sync summary report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncReport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/vw/push/{id}:
+    post:
+      tags: [Vaultwarden Sync]
+      summary: Push a single local secret to Vaultwarden
+      description: Encrypts and creates/updates the specified local record inside Vaultwarden as a Secure Note (`type=2`).
+      operationId: pushSecretToVaultwarden
+      parameters:
+        - $ref: '#/components/parameters/SecretId'
+      responses:
+        '200':
+          description: Secret pushed to Vaultwarden
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pushed, secret]
+                properties:
+                  pushed:
+                    type: boolean
+                    const: true
+                  secret:
+                    $ref: '#/components/schemas/SecretMetadata'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /mcp:
+    post:
+      tags: [MCP]
+      summary: Streamable HTTP MCP endpoint (JSON-RPC 2.0)
+      description: |
+        Model Context Protocol endpoint for AI agents (protocol version `2025-03-26`).
+
+        Supported JSON-RPC methods:
+        - `initialize`: Returns `capabilities`, `serverInfo`, and agent `instructions`
+        - `ping`: Liveness check returning `{}`
+        - `tools/list`: Lists all 10 tool definitions and JSON Schemas
+        - `tools/call`: Invokes a tool (`params: { name, arguments }`)
+        - `notifications/*`: One-way notification without `id`; returns `202 Accepted` with empty body
+
+        Built-in 10 tools:
+        | Tool | Purpose | Required args |
+        | --- | --- | --- |
+        | `vault_save` | Save freeform encrypted secret | `title`, `description` |
+        | `vault_list` | List all metadata (zero plaintext) | None |
+        | `vault_search` | CJK + EN natural-language search (`query`) | None |
+        | `vault_get` | Gated plaintext retrieval | `secret_id`, `reason` |
+        | `vault_update` | Update metadata, payload, or policy | `secret_id` |
+        | `vault_delete` | Delete record (requires confirmation) | `secret_id`, `user_confirmed` |
+        | `vault_list_expiring` | Expired / soon-expiring alert | None (`days=30`) |
+        | `vault_audit` | Zero-plaintext audit log | None (`limit=30`) |
+        | `vault_vw_status` | Vaultwarden status check | None |
+        | `vault_vw_sync` | Bidirectional Vaultwarden sync | None |
+      operationId: handleMcp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JsonRpcRequest'
+            examples:
+              initialize:
+                summary: MCP handshake
+                value:
+                  jsonrpc: '2.0'
+                  id: 1
+                  method: initialize
+                  params: {}
+              tools_list:
+                summary: List all MCP tools
+                value:
+                  jsonrpc: '2.0'
+                  id: 2
+                  method: tools/list
+                  params: {}
+              vault_list:
+                summary: Call vault_list
+                value:
+                  jsonrpc: '2.0'
+                  id: 3
+                  method: tools/call
+                  params:
+                    name: vault_list
+                    arguments:
+                      include_denied: false
+      responses:
+        '200':
+          description: JSON-RPC 2.0 response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonRpcResponse'
+        '202':
+          description: Notification accepted (`notifications/*` without `id`), empty body
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Enabled only when `GATEWAY_API_TOKEN` is configured to a non-empty value.
+
+  parameters:
+    SecretId:
+      name: id
+      in: path
+      required: true
+      description: Secret ID (e.g. `sec_0123456789abcdef`)
+      schema:
+        type: string
+    XClientName:
+      name: X-Client-Name
+      in: header
+      description: Caller identifier recorded in audit logs (defaults to `http-client`)
+      schema:
+        type: string
+        default: http-client
+    SearchQ:
+      name: q
+      in: query
+      description: CJK or English natural-language fuzzy search query
+      schema:
+        type: string
+    SearchEnv:
+      name: env
+      in: query
+      description: Exact case-insensitive environment filter (`local`/`dev`/`test`/`staging`/`prod`/`shared`)
+      schema:
+        type: string
+    SearchTag:
+      name: tag
+      in: query
+      description: Exact case-insensitive tag filter
+      schema:
+        type: string
+    SearchAiPolicy:
+      name: ai_policy
+      in: query
+      description: Filter by AI access policy
+      schema:
+        $ref: '#/components/schemas/AiPolicy'
+    SearchIncludeDenied:
+      name: include_denied
+      in: query
+      description: Include non-sensitive metadata for `ai_policy=deny` items (never plaintext)
+      schema:
+        type: boolean
+        default: false
+    SearchLimit:
+      name: limit
+      in: query
+      description: Maximum results returned (clamped server-side to 1..=200)
+      schema:
+        type: integer
+        default: 50
+        minimum: 1
+        maximum: 200
+
+  responses:
+    BadRequest:
+      description: Validation error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: Missing or invalid Bearer token when `GATEWAY_API_TOKEN` is enabled
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: 'unauthorized: invalid Bearer token'
+    Forbidden:
+      description: Rejected non-local `Host` header or missing `user_confirmed=true`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BadGateway:
+      description: Upstream Vaultwarden call failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: Internal crypto, SQLite, or IO error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    AiPolicy:
+      type: string
+      enum: [ask, auto, deny]
+      default: ask
+      description: |
+        - `ask`: Default — ask user before reading
+        - `auto`: High-privilege — direct AI read
+        - `deny`: Blocked from AI reads and hidden by default
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - service
+        - secrets_count
+        - approval_mode
+        - key_backend
+        - vaultwarden_configured
+        - data_dir
+      properties:
+        status:
+          type: string
+          example: ok
+        service:
+          type: string
+          example: secret-vault-gateway
+        secrets_count:
+          type: integer
+          example: 1
+        approval_mode:
+          type: string
+          enum: [chat, approve]
+        key_backend:
+          type: string
+          description: Master key source (`file` or `env`)
+          example: file
+        vaultwarden_configured:
+          type: boolean
+        data_dir:
+          type: string
+          example: /data
+
+    SecretFileInput:
+      type: object
+      required: [filename, content]
+      properties:
+        filename:
+          type: string
+          description: Filename (server strips directory prefixes and keeps basename only)
+          example: id_ed25519
+        mime_type:
+          type: string
+          default: application/octet-stream
+          example: text/plain
+        encoding:
+          type: string
+          enum: [utf8, base64]
+          default: utf8
+        content:
+          type: string
+          description: File payload (max 10 MB after decoding)
+
+    SecretFile:
+      allOf:
+        - $ref: '#/components/schemas/SecretFileInput'
+        - type: object
+          required: [sha256, size_bytes]
+          properties:
+            sha256:
+              type: string
+              description: Hex SHA-256 digest of decoded bytes
+            size_bytes:
+              type: integer
+              description: Decoded byte size
+
+    SecretFileSummary:
+      type: object
+      required: [filename, mime_type, sha256, size_bytes]
+      properties:
+        filename:
+          type: string
+        mime_type:
+          type: string
+        sha256:
+          type: string
+        size_bytes:
+          type: integer
+
+    SecretMetadata:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - tags
+        - env
+        - expires_at
+        - ai_policy
+        - storage_backend
+        - vw_cipher_id
+        - vw_synced_at
+        - field_keys
+        - files
+        - created_at
+        - updated_at
+        - last_used_at
+      properties:
+        id:
+          type: string
+          example: sec_0123456789abcdef
+        title:
+          type: string
+        description:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        env:
+          type: string
+          example: shared
+        expires_at:
+          type: [string, 'null']
+          description: Supports `YYYY-MM-DD` or RFC3339 timestamps
+          example: '2027-01-01'
+        ai_policy:
+          $ref: '#/components/schemas/AiPolicy'
+        storage_backend:
+          type: string
+          enum: [local, vaultwarden]
+        vw_cipher_id:
+          type: [string, 'null']
+        vw_synced_at:
+          type: [string, 'null']
+        field_keys:
+          type: array
+          items:
+            type: string
+          description: Key names present in `fields` (no values)
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretFileSummary'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+
+    SecretListItem:
+      allOf:
+        - $ref: '#/components/schemas/SecretMetadata'
+        - type: object
+          required: [score, expiration_status, days_until_expiry]
+          properties:
+            score:
+              type: number
+              format: double
+              description: Relevance score (`1.0` for non-search listings)
+              example: 1.0
+            expiration_status:
+              type: string
+              enum: [none, valid, expiring_soon, expired]
+            days_until_expiry:
+              type: [integer, 'null']
+              description: Days until expiration (`<= 0` when expired, `null` when unset)
+
+    ListSecretsResponse:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretListItem'
+
+    SearchSecretsResponse:
+      type: object
+      required: [total, workflow_hint, candidates]
+      properties:
+        total:
+          type: integer
+        workflow_hint:
+          type: string
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretListItem'
+
+    SaveSecretInput:
+      type: object
+      required: [title]
+      description: Requires non-empty `title` and at least one non-empty entry across `content`, `fields`, or `files`.
+      properties:
+        title:
+          type: string
+          description: Short title (never include raw secrets)
+        description:
+          type: string
+          default: ''
+          description: Purpose, scopes, and environment summary for search (never include raw secrets)
+        content:
+          type: [string, 'null']
+          description: Arbitrary freeform secret text (encrypted verbatim)
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+          description: Optional key-value map (values encrypted; key names exposed in `field_keys`)
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretFileInput'
+          description: Optional certificates or private key attachments
+        tags:
+          type: array
+          items:
+            type: string
+          description: Tags (supports comma splitting and deduplication)
+        env:
+          type: string
+          default: shared
+          description: Environment tag (`local`/`dev`/`test`/`staging`/`prod`/`shared`)
+        expires_at:
+          type: [string, 'null']
+          description: Optional expiry date (`YYYY-MM-DD` or RFC3339)
+        ai_policy:
+          $ref: '#/components/schemas/AiPolicy'
+        sync_to_vaultwarden:
+          type: boolean
+          default: false
+          description: Push to Vaultwarden immediately when configured
+        client_name:
+          type: [string, 'null']
+          description: Caller label (defaults to `ai-agent`)
+
+    UpdateSecretInput:
+      type: object
+      properties:
+        title:
+          type: [string, 'null']
+        description:
+          type: [string, 'null']
+        content:
+          type: [string, 'null']
+          description: Pass `""` to clear `content`
+        fields:
+          type: [object, 'null']
+          additionalProperties:
+            type: string
+          description: Merged per key; passing `""` removes the key
+        files:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/SecretFileInput'
+          description: Replaces entire attachment list when provided
+        tags:
+          type: [array, 'null']
+          items:
+            type: string
+        env:
+          type: [string, 'null']
+        expires_at:
+          type: [string, 'null']
+          description: Pass `""` to clear expiry date
+        ai_policy:
+          $ref: '#/components/schemas/AiPolicy'
+        sync_to_vaultwarden:
+          type: boolean
+          default: false
+        user_confirmed:
+          type: boolean
+          default: false
+          description: Required (`true`) when promoting `ai_policy` to `auto`
+        client_name:
+          type: [string, 'null']
+
+    GetSecretInput:
+      type: object
+      properties:
+        reason:
+          type: string
+          default: ''
+          description: Access reason recorded in audit logs
+        user_confirmed:
+          type: boolean
+          default: false
+          description: Must be `true` after user approval for `ai_policy=ask`
+        client_name:
+          type: [string, 'null']
+          description: Caller identifier (defaults to `ai-agent`; matched against leases)
+
+    ApprovalRequest:
+      type: object
+      required:
+        - id
+        - secret_id
+        - secret_title
+        - secret_env
+        - client_name
+        - reason
+        - status
+        - lease_seconds
+        - created_at
+        - resolved_at
+        - expires_at
+      properties:
+        id:
+          type: string
+          example: apr_0123456789abcdef
+        secret_id:
+          type: string
+        secret_title:
+          type: string
+        secret_env:
+          type: string
+        client_name:
+          type: string
+        reason:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, denied, expired]
+        lease_seconds:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: [string, 'null']
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+
+    GetSecretOutcome:
+      oneOf:
+        - $ref: '#/components/schemas/GetOutcomeGranted'
+        - $ref: '#/components/schemas/GetOutcomeNeedsConfirmation'
+        - $ref: '#/components/schemas/GetOutcomePendingApproval'
+        - $ref: '#/components/schemas/GetOutcomeDenied'
+        - $ref: '#/components/schemas/GetOutcomeNotFound'
+      discriminator:
+        propertyName: status
+        mapping:
+          granted: '#/components/schemas/GetOutcomeGranted'
+          needs_user_confirmation: '#/components/schemas/GetOutcomeNeedsConfirmation'
+          pending_approval: '#/components/schemas/GetOutcomePendingApproval'
+          denied: '#/components/schemas/GetOutcomeDenied'
+          not_found: '#/components/schemas/GetOutcomeNotFound'
+
+    GetOutcomeGranted:
+      type: object
+      required: [status, decision, message, id, title, description, env, tags, expires_at]
+      properties:
+        status:
+          type: string
+          const: granted
+        decision:
+          type: string
+          enum: [auto, chat_confirmed, lease, approved]
+        message:
+          type: string
+        lease_expires_at:
+          type: string
+          format: date-time
+        id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        env:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        expires_at:
+          type: [string, 'null']
+        content:
+          type: string
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretFile'
+
+    GetOutcomeNeedsConfirmation:
+      type: object
+      required: [status, message, candidate]
+      properties:
+        status:
+          type: string
+          const: needs_user_confirmation
+        message:
+          type: string
+        candidate:
+          $ref: '#/components/schemas/SecretListItem'
+
+    GetOutcomePendingApproval:
+      type: object
+      required: [status, message, request]
+      properties:
+        status:
+          type: string
+          const: pending_approval
+        message:
+          type: string
+        request:
+          $ref: '#/components/schemas/ApprovalRequest'
+
+    GetOutcomeDenied:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          const: denied
+        message:
+          type: string
+
+    GetOutcomeNotFound:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          const: not_found
+        message:
+          type: string
+
+    AuditLogEntry:
+      type: object
+      required:
+        - id
+        - timestamp
+        - client_name
+        - secret_id
+        - secret_title
+        - action
+        - decision
+        - reason
+        - detail
+      properties:
+        id:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        client_name:
+          type: string
+        secret_id:
+          type: [string, 'null']
+        secret_title:
+          type: [string, 'null']
+        action:
+          type: string
+          example: get
+          description: 'Common values: `save` / `list` / `search` / `get` / `update` / `delete` / `sync` / `approve` / `deny`'
+        decision:
+          type: string
+          example: chat_confirmed
+          description: 'Common values: `allowed` / `auto` / `chat_confirmed` / `lease` / `approved` / `needs_confirm` / `pending_approval` / `denied` / `not_found`'
+        reason:
+          type: string
+        detail:
+          type: string
+
+    VwStatus:
+      type: object
+      required: [configured, server_url, email, reachable, authenticated, detail]
+      properties:
+        configured:
+          type: boolean
+        server_url:
+          type: string
+          example: http://vaultwarden:80
+        email:
+          type: string
+        reachable:
+          type: boolean
+        authenticated:
+          type: boolean
+        detail:
+          type: string
+
+    SyncReport:
+      type: object
+      required: [pulled_created, pulled_updated, pushed_count, skipped_count, synced_at]
+      properties:
+        pulled_created:
+          type: integer
+        pulled_updated:
+          type: integer
+        pushed_count:
+          type: integer
+        skipped_count:
+          type: integer
+        synced_at:
+          type: string
+          format: date-time
+
+    JsonRpcRequest:
+      type: object
+      required: [method]
+      properties:
+        jsonrpc:
+          type: string
+          default: '2.0'
+        id:
+          type: [string, integer, 'null']
+        method:
+          type: string
+          example: tools/list
+        params:
+          type: object
+          additionalProperties: true
+
+    JsonRpcResponse:
+      type: object
+      required: [jsonrpc]
+      properties:
+        jsonrpc:
+          type: string
+          const: '2.0'
+        id:
+          type: [string, integer, 'null']
+        result:
+          type: object
+          additionalProperties: true
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: integer
+            message:
+              type: string

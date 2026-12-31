@@ -1,0 +1,49 @@
+services:
+  vault-gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: local-secret-vault-gateway:latest
+    container_name: secret-vault-gateway
+    restart: unless-stopped
+    # Strictly loopback-only on host: never exposed to LAN or public internet
+    ports:
+      - "127.0.0.1:4789:4789"
+    environment:
+      BIND_ADDR: "0.0.0.0:4789"
+      DATA_DIR: "/data"
+      # chat = confirm in chat before release; approve = require explicit approval API call
+      APPROVAL_MODE: "${APPROVAL_MODE:-chat}"
+      # Optional: if non-empty, callers must pass Authorization: Bearer <token>
+      GATEWAY_API_TOKEN: "${GATEWAY_API_TOKEN:-}"
+      # Optional: 64-hex-char (32-byte) master key override; otherwise ./data/.master.key is generated
+      MASTER_KEY_HEX: "${MASTER_KEY_HEX:-}"
+      # Internal Vaultwarden URL inside the Compose network (not exposed publicly)
+      VW_URL: "${VW_URL:-http://vaultwarden:80}"
+      VW_EMAIL: "${VW_EMAIL:-}"
+      VW_PASSWORD: "${VW_PASSWORD:-}"
+      VW_DEFAULT_POLICY: "${VW_DEFAULT_POLICY:-ask}"
+      RUST_LOG: "${RUST_LOG:-secret_vault_gateway=info}"
+    volumes:
+      # SQLite (vault.sqlite) and master key (.master.key) persist in ./data on the host
+      - ./data:/data
+    depends_on:
+      - vaultwarden
+
+  vaultwarden:
+    image: vaultwarden/server:latest
+    container_name: secret-vault-vaultwarden
+    restart: unless-stopped
+    # Strictly loopback-only on host
+    ports:
+      - "127.0.0.1:8222:80"
+    environment:
+      DOMAIN: "http://127.0.0.1:8222"
+      # Recommended: set VW_SIGNUPS_ALLOWED=false in .env after registering your local account
+      SIGNUPS_ALLOWED: "${VW_SIGNUPS_ALLOWED:-true}"
+      INVITATIONS_ALLOWED: "false"
+      SHOW_PASSWORD_HINT: "false"
+      WEBSOCKET_ENABLED: "false"
+      LOG_LEVEL: "warn"
+    volumes:
+      - ./data/vaultwarden:/data

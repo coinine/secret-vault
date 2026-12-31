@@ -1,0 +1,1410 @@
+openapi: 3.1.0
+info:
+  title: Secret Vault Gateway API
+  version: 0.1.0
+  summary: 仅限本机回环访问的密码与密钥网关（REST + Streamable HTTP MCP）
+  description: |
+    面向个人与 AI 协作设计的**本机私有密码与密钥网关**（纯 Rust + Axum + SQLite AES-256-GCM 信封加密，支持同编排 Vaultwarden E2E 双向同步）。
+
+    ### 快速上手注意事项
+    - **仅限本机访问**：端口固定绑定 `127.0.0.1:4789`；请求头 `Host` 仅允许 `127.0.0.1`、`localhost`、`[::1]`、`::1` 或 `vault-gateway`，否则返回 `403 Forbidden`。
+    - **绕过本机代理**：若终端设置了 `HTTP_PROXY` / `HTTPS_PROXY`，用 `curl` 调用本机网关时请加 **`--noproxy '*'`**。
+    - **可选 Token 认证**：环境变量 `GATEWAY_API_TOKEN` 留空时无需任何认证头；若在 `.env` 中设置了非空值，除 `GET /health` 外的所有接口均需携带 `Authorization: Bearer <token>`。
+    - **高敏感凭据录入**：建议直接用本机 `curl` 调 `POST /api/secrets`（不经过 AI 对话记录）。
+    - **查看本文档**：启动后可直接访问 `GET http://127.0.0.1:4789/openapi.yaml` 获取最新 OpenAPI 规范。
+
+    ### 核心权限策略（`ai_policy`）与审批模式（`APPROVAL_MODE`）
+    | 字段值 | 含义 | 取用行为（`POST /api/secrets/{id}/get`） |
+    | --- | --- | --- |
+    | `ask`（默认） | 读前需确认 | `user_confirmed=false` 时返回 `status: "needs_user_confirmation"`；`true` 时：在 `APPROVAL_MODE=chat` 下直接放行（`decision: "chat_confirmed"`），在 `APPROVAL_MODE=approve` 下创建待审单（除非命中有效租约 `decision: "lease"`）。 |
+    | `auto` | 高权限直取 | 无需 `user_confirmed`，直接返回明文（`decision: "auto"`）并写审计日志。将其他策略提升为 `auto` 时必须传 `user_confirmed: true`。 |
+    | `deny` | 禁止 AI 读取 | 列表/搜索默认隐藏（需 `include_denied=true` 查看非敏感元数据）；调用取用永远返回 `status: "denied"`（HTTP `200`）。 |
+
+    ### 典型调用流程
+    1. **录入**：`POST /api/secrets`（仅 `title` + 至少一种 `content`/`fields`/`files` 必填；切勿把明文密码放进 `title` 或 `description`）。
+    2. **列/查（零明文）**：`GET /api/secrets` 或 `GET /api/secrets/search?q=关键词`。
+    3. **确认并取用**：核对元数据后调用 `POST /api/secrets/{id}/get`，`ask` 条目须经用户同意后传 `user_confirmed: true`。
+    4. **审计与过期检查**：`GET /api/audits` 与 `GET /api/secrets/expiring?days=30`（均无明文）。
+
+servers:
+  - url: http://127.0.0.1:4789
+    description: 本机回环地址（默认）
+
+tags:
+  - name: 系统与文档
+    description: 健康检查与 OpenAPI 文档获取
+  - name: 凭据存取
+    description: 自由格式加密录入、零明文检索/详情、受控取用、修改、删除与过期预警
+  - name: 审批与租约
+    description: 仅在 APPROVAL_MODE=approve 下使用的审批单与临时租约管理
+  - name: 审计日志
+    description: 零明文操作审计记录查询
+  - name: Vaultwarden 同步
+    description: 同编排内本机 Vaultwarden 容器的连接检查与端到端加密双向同步
+  - name: MCP
+    description: 面向 AI Agent 的 Streamable HTTP MCP（JSON-RPC 2.0）端点
+
+# 留空表示 GATEWAY_API_TOKEN 未配置时允许无认证访问；配置后必须提供 Bearer Token
+security:
+  - {}
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [系统与文档]
+      summary: 健康检查
+      description: |
+        返回网关运行状态、当前密钥总数、审批模式、主密钥后端与 Vaultwarden 配置状态。
+        **该接口不受 `Host` 白名单与 `GATEWAY_API_TOKEN` 校验限制**，适合做容器健康检查与探活。
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: 服务正常
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+                service: secret-vault-gateway
+                secrets_count: 1
+                approval_mode: chat
+                key_backend: file
+                vaultwarden_configured: false
+                data_dir: /data
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /openapi.yaml:
+    get:
+      tags: [系统与文档]
+      summary: 获取本 OpenAPI 3.1 文档
+      description: 直接返回网关内置的 `openapi.yaml` 原文，可导入 Postman / Apifox / Insomnia / Swagger Editor。受 `security_guard` 保护（需合法本机 `Host`；若配置了 `GATEWAY_API_TOKEN` 需带 Bearer Token）。
+      operationId: getOpenApiSpec
+      responses:
+        '200':
+          description: OpenAPI YAML 文本
+          content:
+            application/yaml:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/secrets:
+    get:
+      tags: [凭据存取]
+      summary: 列出全部凭据（零明文）
+      description: |
+        列出密码库中的凭据元数据（**绝不包含明文 `content`、`fields` 值或文件内容**），按 `updated_at` 倒序返回。
+        支持按 `q`、`env`、`tag`、`ai_policy` 过滤；默认隐藏 `ai_policy=deny` 条目。
+        可用请求头 `X-Client-Name` 标记调用方名称（默认 `http-client`，记入审计日志）。
+      operationId: listSecrets
+      parameters:
+        - $ref: '#/components/parameters/XClientName'
+        - $ref: '#/components/parameters/SearchQ'
+        - $ref: '#/components/parameters/SearchEnv'
+        - $ref: '#/components/parameters/SearchTag'
+        - $ref: '#/components/parameters/SearchAiPolicy'
+        - $ref: '#/components/parameters/SearchIncludeDenied'
+        - $ref: '#/components/parameters/SearchLimit'
+      responses:
+        '200':
+          description: 凭据元数据列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListSecretsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+    post:
+      tags: [凭据存取]
+      summary: 加密录入一条凭据
+      description: |
+        自由格式加密存入本地 SQLite（每条记录独立随机 DEK + AES-256-GCM 信封加密，AAD 绑定记录 ID）。
+        - **必填约束**：`title` 非空，且 `content`（去空白后非空）、`fields`（至少一个非空值）、`files`（至少一个文件）三者至少提供其一。
+        - **安全提示**：不要把明文密码/Token 写进 `title`、`description` 或 `tags`（这些字段会建 FTS5 明文索引供搜索）。
+        - **附件限制**：单个文件解码后不超过 10 MB，`filename` 会自动截断为纯文件名。
+        - **Vaultwarden 同步**：仅当网关已配置 `VW_EMAIL`、`VW_PASSWORD` 且 `sync_to_vaultwarden=true` 时推送。
+        - **高敏感录入示例**：
+          ```bash
+          curl -s --noproxy '*' -X POST 'http://127.0.0.1:4789/api/secrets' \
+            -H 'Content-Type: application/json' \
+            -d '{"title":"测试服务器 SSH","description":"测试环境部署用","content":"HOST=1.2.3.4\nUSER=root\nPASS=<YOUR_PASS>","tags":["server","ssh"],"env":"test","ai_policy":"ask"}'
+          ```
+      operationId: saveSecret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveSecretInput'
+            examples:
+              freeform:
+                summary: 自由文本录入（推荐）
+                value:
+                  title: Cloudflare 主站 DNS Key
+                  description: 用于修改 example.com DNS 记录与清缓存，仅 Zone:Read + DNS:Edit 权限
+                  content: "Token: <YOUR_CF_TOKEN>\nZone: example.com"
+                  tags: [cloudflare, dns]
+                  env: prod
+                  expires_at: '2027-01-01'
+                  ai_policy: ask
+                  sync_to_vaultwarden: false
+              with_file:
+                summary: 带证书/私钥文件附件
+                value:
+                  title: 跳板机 SSH 私钥
+                  description: 登录内网跳板机，仅供运维排障使用
+                  fields:
+                    host: 192.0.2.10
+                    user: ops
+                  files:
+                    - filename: id_ed25519
+                      mime_type: text/plain
+                      encoding: utf8
+                      content: "-----BEGIN OPENSSH PRIVATE KEY-----\n<KEY>\n-----END OPENSSH PRIVATE KEY-----"
+                  tags: [ssh, ops]
+                  env: prod
+                  ai_policy: ask
+      responses:
+        '201':
+          description: 录入成功（仅返回元数据，不回显明文）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved, secret]
+                properties:
+                  saved:
+                    type: boolean
+                    const: true
+                  secret:
+                    $ref: '#/components/schemas/SecretMetadata'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/secrets/search:
+    get:
+      tags: [凭据存取]
+      summary: 中英文自然语言模糊搜索（零明文）
+      description: |
+        基于 SQLite FTS5 trigram 索引与元数据加权打分，返回候选列表（**零明文**）及后续操作提示 `workflow_hint`。
+        传入非空 `q` 时按匹配分数 `score` 倒序（同分按 `updated_at` 倒序）排列；不传 `q` 时等同 `GET /api/secrets`。
+      operationId: searchSecrets
+      parameters:
+        - $ref: '#/components/parameters/XClientName'
+        - $ref: '#/components/parameters/SearchQ'
+        - $ref: '#/components/parameters/SearchEnv'
+        - $ref: '#/components/parameters/SearchTag'
+        - $ref: '#/components/parameters/SearchAiPolicy'
+        - $ref: '#/components/parameters/SearchIncludeDenied'
+        - $ref: '#/components/parameters/SearchLimit'
+      responses:
+        '200':
+          description: 搜索候选结果（零明文）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchSecretsResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/secrets/expiring:
+    get:
+      tags: [凭据存取]
+      summary: 查询已过期或即将过期的凭据（零明文）
+      description: |
+        返回 `expiration_status` 为 `expired` 或 `expiring_soon` 的凭据元数据，按 `expires_at` 升序排列。
+        注意：该接口**不过滤 `ai_policy=deny` 条目**（仅返回非敏感元数据）。
+      operationId: listExpiringSecrets
+      parameters:
+        - name: days
+          in: query
+          description: 预警天数范围（后端会限制在 1..=365 之间）
+          schema:
+            type: integer
+            default: 30
+            minimum: 1
+            maximum: 365
+      responses:
+        '200':
+          description: 过期/临期凭据列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [within_days, total, items]
+                properties:
+                  within_days:
+                    type: integer
+                    example: 30
+                  total:
+                    type: integer
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SecretListItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/secrets/{id}:
+    parameters:
+      - $ref: '#/components/parameters/SecretId'
+
+    get:
+      tags: [凭据存取]
+      summary: 查看单条凭据介绍（零明文）
+      description: 返回指定 ID 的元数据、过期状态与剩余天数（**不包含明文**）。
+      operationId: describeSecret
+      responses:
+        '200':
+          description: 凭据元数据与过期状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SecretListItem'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    put:
+      tags: [凭据存取]
+      summary: 更新凭据元数据或内容
+      description: |
+        仅更新传入的字段，未传字段保持不变。特殊合并语义：
+        - `content`: 传空字符串（或全空白）会**清空** `content`；不传则保留原值。
+        - `fields`: **按 key 合并**；某 key 的值为空字符串（或全空白）会**删除**该 key。
+        - `files`: 传入数组时会**整体替换**原有附件列表。
+        - `expires_at`: 传 `""`（空字符串）会**清除**过期日期。
+        - **安全门禁**：将非 `auto` 条目的 `ai_policy` 改为 `auto` 时，必须传 `user_confirmed: true`，否则返回 `403 Forbidden` 并记录拒绝审计。
+      operationId: updateSecret
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSecretInput'
+            examples:
+              extend_expiry:
+                summary: 更新说明与过期日期
+                value:
+                  description: 更新后的用途说明
+                  expires_at: '2028-01-01'
+              promote_auto:
+                summary: 经用户确认后提升为 auto
+                value:
+                  ai_policy: auto
+                  user_confirmed: true
+                  client_name: me
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [updated, secret]
+                properties:
+                  updated:
+                    type: boolean
+                    const: true
+                  secret:
+                    $ref: '#/components/schemas/SecretMetadata'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+    delete:
+      tags: [凭据存取]
+      summary: 删除凭据
+      description: |
+        永久删除指定凭据及其 FTS5 索引与相关临时租约。
+        **必须传查询参数 `user_confirmed=true`**，否则返回 `403 Forbidden` 并记录拒绝审计。
+      operationId: deleteSecret
+      parameters:
+        - $ref: '#/components/parameters/XClientName'
+        - name: user_confirmed
+          in: query
+          required: true
+          description: 必须为 `true` 才允许删除
+          schema:
+            type: boolean
+            default: false
+        - name: client_name
+          in: query
+          description: 调用方名称（优先于 `X-Client-Name` 请求头）
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 删除成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted, id]
+                properties:
+                  deleted:
+                    type: boolean
+                    const: true
+                  id:
+                    type: string
+                    example: sec_0123456789abcdef
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/secrets/{id}/get:
+    post:
+      tags: [凭据存取]
+      summary: 受控取出凭据明文
+      description: |
+        按目标条目的 `ai_policy` 与网关 `APPROVAL_MODE` 执行门禁判断并返回 `GetSecretOutcome`（以 `status` 字段区分结果）：
+        - `granted`: 放行，返回明文 `content`、`fields`、`files`（`decision` 可能为 `auto` / `chat_confirmed` / `lease`）
+        - `needs_user_confirmation`: `ai_policy=ask` 且未传 `user_confirmed=true`，返回候选元数据提示先向用户确认
+        - `pending_approval`: `APPROVAL_MODE=approve` 下已生成审批单，需人工审批后再 `GET /api/approvals/{id}/collect`
+        - `denied`: `ai_policy=deny` 禁止读取
+        - `not_found`: 未找到该 ID
+
+        注意：以上五种业务结果均返回 **HTTP `200 OK`**，调用方应根据响应体里的 `status` 字段分支处理。
+        ```bash
+        curl -s --noproxy '*' -X POST 'http://127.0.0.1:4789/api/secrets/<id>/get' \
+          -H 'Content-Type: application/json' \
+          -d '{"reason":"手动查看","user_confirmed":true,"client_name":"me"}'
+        ```
+      operationId: getSecret
+      parameters:
+        - $ref: '#/components/parameters/SecretId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GetSecretInput'
+            example:
+              reason: 更新 DNS A 记录
+              user_confirmed: true
+              client_name: ai-agent
+      responses:
+        '200':
+          description: 门禁裁决结果（通过 `status` 字段区分）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetSecretOutcome'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/approvals:
+    get:
+      tags: [审批与租约]
+      summary: 列出审批单
+      description: 仅在 `APPROVAL_MODE=approve` 时会产生审批单。查询前会自动将已过期的 `pending` 审批单置为 `expired`。
+      operationId: listApprovals
+      parameters:
+        - name: limit
+          in: query
+          description: 返回条数上限（后端限制在 1..=200）
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 200
+      responses:
+        '200':
+          description: 审批单列表（按 `created_at` 倒序）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ApprovalRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/approvals/{id}/resolve:
+    post:
+      tags: [审批与租约]
+      summary: 人工审批放行或拒绝
+      description: |
+        对 `status=pending` 的审批单作出决定。若 `decision=approved` 且 `lease_seconds > 0`，会同时为该客户端签发一个 JIT 临时授权租约（租约期内再次请求可自动放行）。
+        若审批单已不是 `pending`，则幂等返回其当前状态。
+      operationId: resolveApproval
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 审批单 ID（如 `apr_xxx`）
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision:
+                  type: string
+                  enum: [approved, denied]
+                lease_seconds:
+                  type: integer
+                  default: 0
+                  minimum: 0
+                  description: 批准后授予的临时租约秒数（0 表示仅单次领取，不创建租约）
+            example:
+              decision: approved
+              lease_seconds: 600
+      responses:
+        '200':
+          description: 审批结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request]
+                properties:
+                  request:
+                    $ref: '#/components/schemas/ApprovalRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/approvals/{id}/collect:
+    get:
+      tags: [审批与租约]
+      summary: 领取已批准审批单对应的凭据
+      description: |
+        根据审批单状态返回 `GetSecretOutcome`（HTTP `200`）：
+        - `approved` → `status: "granted"`（含明文，`decision: "approved"`）
+        - `pending` → `status: "pending_approval"`
+        - `denied` / `expired` → `status: "denied"`
+        - 不存在 → `status: "not_found"`
+      operationId: collectApproval
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: 审批单 ID
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 领取结果（通过 `status` 字段区分）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetSecretOutcome'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/leases/revoke-all:
+    post:
+      tags: [审批与租约]
+      summary: 撤销全部临时授权租约
+      description: 立即清除所有尚在有效期内的 JIT 授权租约，此后 `ask` 条目需要重新走确认/审批流程。
+      operationId: revokeAllLeases
+      responses:
+        '200':
+          description: 撤销完成
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked:
+                    type: integer
+                    description: 本次被撤销的租约数量
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/audits:
+    get:
+      tags: [审计日志]
+      summary: 查询操作审计日志（零明文）
+      description: 按 `timestamp` 倒序返回存入、列表、搜索、取用、修改、删除与审批等操作记录（**绝不包含任何密码明文**）。
+      operationId: listAudits
+      parameters:
+        - name: limit
+          in: query
+          description: 返回条数上限（后端限制在 1..=500）
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 500
+      responses:
+        '200':
+          description: 审计日志列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/AuditLogEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/vw/status:
+    get:
+      tags: [Vaultwarden 同步]
+      summary: 检查本机 Vaultwarden 连接与登录状态
+      description: 探测同编排 `VW_URL` 可达性以及 `VW_EMAIL` / `VW_PASSWORD` 是否已配置并成功认证。
+      operationId: getVaultwardenStatus
+      responses:
+        '200':
+          description: Vaultwarden 状态
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VwStatus'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /api/vw/sync:
+    post:
+      tags: [Vaultwarden 同步]
+      summary: 与本机 Vaultwarden 执行双向加密同步
+      description: |
+        使用纯 Rust 实现的 Bitwarden 客户端 E2E 加密（支持 PBKDF2-SHA256 / Argon2id、HKDF-Expand、AES-256-CBC + HMAC-SHA256）双向同步。
+        拉取时会保留本地已有的 AI 介绍与 `ai_policy`；新拉取条目默认采用 `VW_DEFAULT_POLICY`（默认 `ask`）。
+      operationId: syncVaultwarden
+      responses:
+        '200':
+          description: 同步报告
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SyncReport'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /api/vw/push/{id}:
+    post:
+      tags: [Vaultwarden 同步]
+      summary: 将单条本地凭据推送到 Vaultwarden
+      description: 把指定本地凭据端到端加密后推送（新建或更新）到本机 Vaultwarden。
+      operationId: pushSecretToVaultwarden
+      parameters:
+        - $ref: '#/components/parameters/SecretId'
+      responses:
+        '200':
+          description: 推送成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pushed, secret]
+                properties:
+                  pushed:
+                    type: boolean
+                    const: true
+                  secret:
+                    $ref: '#/components/schemas/SecretMetadata'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+
+  /mcp:
+    post:
+      tags: [MCP]
+      summary: Streamable HTTP MCP 端点（JSON-RPC 2.0）
+      description: |
+        面向 AI 客户端的 MCP 接口（协议版本 `2025-03-26`）。
+
+        支持的 JSON-RPC 方法：
+        - `initialize`：握手并返回 `capabilities`、`serverInfo`、`instructions`
+        - `ping`：存活探测，返回 `{}`
+        - `tools/list`：获取全部工具定义与 JSON Schema
+        - `tools/call`：调用工具（`params: { name, arguments }`）
+        - `notifications/*`：无 `id` 的通知消息，返回 `202 Accepted` 空响应体
+
+        内置 10 个工具：
+        | 工具名 | 说明 | 必填参数 |
+        | --- | --- | --- |
+        | `vault_save` | 自由格式加密存入 | `title`, `description` |
+        | `vault_list` | 列出全部条目（零明文） | 无 |
+        | `vault_search` | 中英文自然语言搜索（支持 `query` 参数） | 无 |
+        | `vault_get` | 受控取用明文 | `secret_id`, `reason` |
+        | `vault_update` | 更新条目或策略 | `secret_id` |
+        | `vault_delete` | 删除条目（需确认） | `secret_id`, `user_confirmed` |
+        | `vault_list_expiring` | 过期/临期预警 | 无（默认 `days=30`） |
+        | `vault_audit` | 审计日志（零明文） | 无（默认 `limit=30`） |
+        | `vault_vw_status` | Vaultwarden 状态 | 无 |
+        | `vault_vw_sync` | Vaultwarden 双向同步 | 无 |
+
+        注意：`tools/call` 中大多数业务/参数错误会以 HTTP `200` + `result.isError: true` 返回；未知方法返回 `-32601`，未知工具或缺少 `name` 返回 `-32602`。
+      operationId: handleMcp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JsonRpcRequest'
+            examples:
+              initialize:
+                summary: MCP 握手
+                value:
+                  jsonrpc: '2.0'
+                  id: 1
+                  method: initialize
+                  params: {}
+              tools_list:
+                summary: 列出所有 MCP 工具
+                value:
+                  jsonrpc: '2.0'
+                  id: 2
+                  method: tools/list
+                  params: {}
+              vault_list:
+                summary: 调用 vault_list
+                value:
+                  jsonrpc: '2.0'
+                  id: 3
+                  method: tools/call
+                  params:
+                    name: vault_list
+                    arguments:
+                      include_denied: false
+      responses:
+        '200':
+          description: JSON-RPC 2.0 响应
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JsonRpcResponse'
+        '202':
+          description: 收到通知类消息（`notifications/*` 且无 `id`），无响应体
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: 仅在网关环境变量 `GATEWAY_API_TOKEN` 为非空时启用；留空时无需提供。
+
+  parameters:
+    SecretId:
+      name: id
+      in: path
+      required: true
+      description: 凭据 ID（如 `sec_0123456789abcdef`）
+      schema:
+        type: string
+    XClientName:
+      name: X-Client-Name
+      in: header
+      description: 调用方标识，记入审计日志（未传时默认 `http-client`）
+      schema:
+        type: string
+        default: http-client
+    SearchQ:
+      name: q
+      in: query
+      description: 中英文自然语言模糊搜索关键词
+      schema:
+        type: string
+    SearchEnv:
+      name: env
+      in: query
+      description: 按环境精确筛选（忽略大小写），如 `local`/`dev`/`test`/`staging`/`prod`/`shared`
+      schema:
+        type: string
+    SearchTag:
+      name: tag
+      in: query
+      description: 按标签精确筛选（忽略大小写）
+      schema:
+        type: string
+    SearchAiPolicy:
+      name: ai_policy
+      in: query
+      description: 按 AI 权限策略筛选
+      schema:
+        $ref: '#/components/schemas/AiPolicy'
+    SearchIncludeDenied:
+      name: include_denied
+      in: query
+      description: 是否包含 `ai_policy=deny` 的条目元数据（绝不包含明文）
+      schema:
+        type: boolean
+        default: false
+    SearchLimit:
+      name: limit
+      in: query
+      description: 返回条数上限（后端限制在 1..=200）
+      schema:
+        type: integer
+        default: 50
+        minimum: 1
+        maximum: 200
+
+  responses:
+    BadRequest:
+      description: 请求参数校验失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Unauthorized:
+      description: 配置了 `GATEWAY_API_TOKEN` 但缺失或提供了错误的 Bearer Token
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error: 'unauthorized: invalid Bearer token'
+    Forbidden:
+      description: 违反安全守卫（非本机 `Host` 头）或缺失 `user_confirmed=true`
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    NotFound:
+      description: 目标资源不存在
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    BadGateway:
+      description: 调用本机 Vaultwarden 上游失败
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    InternalError:
+      description: 内部加解密、SQLite 或 IO 错误
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+
+  schemas:
+    AiPolicy:
+      type: string
+      enum: [ask, auto, deny]
+      default: ask
+      description: |
+        - `ask`：默认，读前需向用户确认
+        - `auto`：高权限，AI 可直接读取
+        - `deny`：禁止 AI 读取且默认隐藏
+
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - service
+        - secrets_count
+        - approval_mode
+        - key_backend
+        - vaultwarden_configured
+        - data_dir
+      properties:
+        status:
+          type: string
+          example: ok
+        service:
+          type: string
+          example: secret-vault-gateway
+        secrets_count:
+          type: integer
+          example: 1
+        approval_mode:
+          type: string
+          enum: [chat, approve]
+        key_backend:
+          type: string
+          description: 主密钥来源（如 `file` 或 `env`）
+          example: file
+        vaultwarden_configured:
+          type: boolean
+        data_dir:
+          type: string
+          example: /data
+
+    SecretFileInput:
+      type: object
+      required: [filename, content]
+      properties:
+        filename:
+          type: string
+          description: 文件名（服务端仅保留纯文件名 basename）
+          example: id_ed25519
+        mime_type:
+          type: string
+          default: application/octet-stream
+          example: text/plain
+        encoding:
+          type: string
+          enum: [utf8, base64]
+          default: utf8
+        content:
+          type: string
+          description: 文件内容（按 `encoding` 编码；解码后不超过 10 MB）
+
+    SecretFile:
+      allOf:
+        - $ref: '#/components/schemas/SecretFileInput'
+        - type: object
+          required: [sha256, size_bytes]
+          properties:
+            sha256:
+              type: string
+              description: 文件原始字节的 SHA-256 十六进制摘要
+            size_bytes:
+              type: integer
+              description: 解码后的原始字节大小
+
+    SecretFileSummary:
+      type: object
+      required: [filename, mime_type, sha256, size_bytes]
+      properties:
+        filename:
+          type: string
+        mime_type:
+          type: string
+        sha256:
+          type: string
+        size_bytes:
+          type: integer
+
+    SecretMetadata:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - tags
+        - env
+        - expires_at
+        - ai_policy
+        - storage_backend
+        - vw_cipher_id
+        - vw_synced_at
+        - field_keys
+        - files
+        - created_at
+        - updated_at
+        - last_used_at
+      properties:
+        id:
+          type: string
+          example: sec_0123456789abcdef
+        title:
+          type: string
+        description:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        env:
+          type: string
+          example: shared
+        expires_at:
+          type: [string, 'null']
+          description: 支持 `YYYY-MM-DD` 或 RFC3339 时间戳
+          example: '2027-01-01'
+        ai_policy:
+          $ref: '#/components/schemas/AiPolicy'
+        storage_backend:
+          type: string
+          enum: [local, vaultwarden]
+        vw_cipher_id:
+          type: [string, 'null']
+        vw_synced_at:
+          type: [string, 'null']
+        field_keys:
+          type: array
+          items:
+            type: string
+          description: "`fields` 中存在的键名列表（不含值）"
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretFileSummary'
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+
+    SecretListItem:
+      allOf:
+        - $ref: '#/components/schemas/SecretMetadata'
+        - type: object
+          required: [score, expiration_status, days_until_expiry]
+          properties:
+            score:
+              type: number
+              format: double
+              description: 搜索相关性得分（非搜索查询固定为 `1.0`）
+              example: 1.0
+            expiration_status:
+              type: string
+              enum: [none, valid, expiring_soon, expired]
+            days_until_expiry:
+              type: [integer, 'null']
+              description: 距离过期的天数（过期为 `<= 0`，无过期时间为 `null`）
+
+    ListSecretsResponse:
+      type: object
+      required: [total, items]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretListItem'
+
+    SearchSecretsResponse:
+      type: object
+      required: [total, workflow_hint, candidates]
+      properties:
+        total:
+          type: integer
+        workflow_hint:
+          type: string
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretListItem'
+
+    SaveSecretInput:
+      type: object
+      required: [title]
+      description: 除 `title` 外均可选，但 `content`、`fields`、`files` 至少需要提供一项有效内容。
+      properties:
+        title:
+          type: string
+          description: 简明标题（切勿包含明文密码）
+        description:
+          type: string
+          default: ''
+          description: 用途、权限范围、环境/地址等说明（用于自然语言检索，切勿包含明文密码）
+        content:
+          type: [string, 'null']
+          description: 任意自由格式的秘密内容（原样加密保存）
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+          description: 可选的自由键值映射（值同样加密存储，键名会列入 `field_keys`）
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretFileInput'
+          description: 可选的私钥/证书等附件列表
+        tags:
+          type: array
+          items:
+            type: string
+          description: 标签列表（支持逗号/中文逗号拆分并自动去重）
+        env:
+          type: string
+          default: shared
+          description: 环境标签，如 `local`/`dev`/`test`/`staging`/`prod`/`shared`
+        expires_at:
+          type: [string, 'null']
+          description: 可选过期日期（`YYYY-MM-DD` 或 RFC3339）
+        ai_policy:
+          $ref: '#/components/schemas/AiPolicy'
+        sync_to_vaultwarden:
+          type: boolean
+          default: false
+          description: 若网关已配置 Vaultwarden 账号，是否同时推送
+        client_name:
+          type: [string, 'null']
+          description: 调用方名称（未传时默认 `ai-agent`）
+
+    UpdateSecretInput:
+      type: object
+      properties:
+        title:
+          type: [string, 'null']
+        description:
+          type: [string, 'null']
+        content:
+          type: [string, 'null']
+          description: 传 `""` 可清空原 `content`
+        fields:
+          type: [object, 'null']
+          additionalProperties:
+            type: string
+          description: 按 key 合并；值为空字符串时删除对应 key
+        files:
+          type: [array, 'null']
+          items:
+            $ref: '#/components/schemas/SecretFileInput'
+          description: 传入时整体替换原附件列表
+        tags:
+          type: [array, 'null']
+          items:
+            type: string
+        env:
+          type: [string, 'null']
+        expires_at:
+          type: [string, 'null']
+          description: 传 `""` 清除过期日期
+        ai_policy:
+          $ref: '#/components/schemas/AiPolicy'
+        sync_to_vaultwarden:
+          type: boolean
+          default: false
+        user_confirmed:
+          type: boolean
+          default: false
+          description: 将 `ai_policy` 提升为 `auto` 时必须为 `true`
+        client_name:
+          type: [string, 'null']
+
+    GetSecretInput:
+      type: object
+      properties:
+        reason:
+          type: string
+          default: ''
+          description: 本次取用理由（记入审计日志）
+        user_confirmed:
+          type: boolean
+          default: false
+          description: "`ai_policy=ask` 时必须先征得用户同意并传 `true`"
+        client_name:
+          type: [string, 'null']
+          description: 调用方标识（默认 `ai-agent`；用于审计和匹配临时租约）
+
+    ApprovalRequest:
+      type: object
+      required:
+        - id
+        - secret_id
+        - secret_title
+        - secret_env
+        - client_name
+        - reason
+        - status
+        - lease_seconds
+        - created_at
+        - resolved_at
+        - expires_at
+      properties:
+        id:
+          type: string
+          example: apr_1234567890abcdef
+        secret_id:
+          type: string
+        secret_title:
+          type: string
+        secret_env:
+          type: string
+        client_name:
+          type: string
+        reason:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, denied, expired]
+        lease_seconds:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: [string, 'null']
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+
+    GetSecretOutcome:
+      oneOf:
+        - $ref: '#/components/schemas/GetOutcomeGranted'
+        - $ref: '#/components/schemas/GetOutcomeNeedsConfirmation'
+        - $ref: '#/components/schemas/GetOutcomePendingApproval'
+        - $ref: '#/components/schemas/GetOutcomeDenied'
+        - $ref: '#/components/schemas/GetOutcomeNotFound'
+      discriminator:
+        propertyName: status
+        mapping:
+          granted: '#/components/schemas/GetOutcomeGranted'
+          needs_user_confirmation: '#/components/schemas/GetOutcomeNeedsConfirmation'
+          pending_approval: '#/components/schemas/GetOutcomePendingApproval'
+          denied: '#/components/schemas/GetOutcomeDenied'
+          not_found: '#/components/schemas/GetOutcomeNotFound'
+
+    GetOutcomeGranted:
+      type: object
+      required: [status, decision, message, id, title, description, env, tags, expires_at]
+      properties:
+        status:
+          type: string
+          const: granted
+        decision:
+          type: string
+          enum: [auto, chat_confirmed, lease, approved]
+        message:
+          type: string
+        lease_expires_at:
+          type: string
+          format: date-time
+        id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        env:
+          type: string
+        tags:
+          type: array
+          items:
+            type: string
+        expires_at:
+          type: [string, 'null']
+        content:
+          type: string
+        fields:
+          type: object
+          additionalProperties:
+            type: string
+        files:
+          type: array
+          items:
+            $ref: '#/components/schemas/SecretFile'
+
+    GetOutcomeNeedsConfirmation:
+      type: object
+      required: [status, message, candidate]
+      properties:
+        status:
+          type: string
+          const: needs_user_confirmation
+        message:
+          type: string
+        candidate:
+          $ref: '#/components/schemas/SecretListItem'
+
+    GetOutcomePendingApproval:
+      type: object
+      required: [status, message, request]
+      properties:
+        status:
+          type: string
+          const: pending_approval
+        message:
+          type: string
+        request:
+          $ref: '#/components/schemas/ApprovalRequest'
+
+    GetOutcomeDenied:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          const: denied
+        message:
+          type: string
+
+    GetOutcomeNotFound:
+      type: object
+      required: [status, message]
+      properties:
+        status:
+          type: string
+          const: not_found
+        message:
+          type: string
+
+    AuditLogEntry:
+      type: object
+      required:
+        - id
+        - timestamp
+        - client_name
+        - secret_id
+        - secret_title
+        - action
+        - decision
+        - reason
+        - detail
+      properties:
+        id:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+        client_name:
+          type: string
+        secret_id:
+          type: [string, 'null']
+        secret_title:
+          type: [string, 'null']
+        action:
+          type: string
+          example: get
+          description: 常见值：`save` / `list` / `search` / `get` / `update` / `delete` / `approve` / `deny`
+        decision:
+          type: string
+          example: chat_confirmed
+          description: 常见值：`allowed` / `auto` / `chat_confirmed` / `lease` / `approved` / `needs_confirm` / `pending_approval` / `denied` / `not_found`
+        reason:
+          type: string
+        detail:
+          type: string
+
+    VwStatus:
+      type: object
+      required: [configured, server_url, email, reachable, authenticated, detail]
+      properties:
+        configured:
+          type: boolean
+        server_url:
+          type: string
+          example: http://vaultwarden:80
+        email:
+          type: string
+        reachable:
+          type: boolean
+        authenticated:
+          type: boolean
+        detail:
+          type: string
+
+    SyncReport:
+      type: object
+      required: [pulled_created, pulled_updated, pushed_count, skipped_count, synced_at]
+      properties:
+        pulled_created:
+          type: integer
+        pulled_updated:
+          type: integer
+        pushed_count:
+          type: integer
+        skipped_count:
+          type: integer
+        synced_at:
+          type: string
+          format: date-time
+
+    JsonRpcRequest:
+      type: object
+      required: [method]
+      properties:
+        jsonrpc:
+          type: string
+          default: '2.0'
+        id:
+          type: [string, integer, 'null']
+        method:
+          type: string
+          example: tools/list
+        params:
+          type: object
+          additionalProperties: true
+
+    JsonRpcResponse:
+      type: object
+      required: [jsonrpc]
+      properties:
+        jsonrpc:
+          type: string
+          const: '2.0'
+        id:
+          type: [string, integer, 'null']
+        result:
+          type: object
+          additionalProperties: true
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: integer
+            message:
+              type: string

@@ -1,0 +1,38 @@
+[package]
+name = "secret-vault-gateway"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/open-onion/secret-vault"
+homepage = "https://open-onion.github.io/secret-vault/"
+description = "Local-only Rust + Axum secret vault gateway (SQLite AES-256-GCM + Vaultwarden E2E sync + Streamable HTTP MCP & REST API) built for AI agents."
+keywords = ["secrets", "vaultwarden", "mcp", "ai-agent", "aes-gcm"]
+categories = ["command-line-utilities", "cryptography", "web-programming::http-server"]
+
+[dependencies]
+axum = { version = "0.8", features = ["json"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+aes-gcm = "0.10"
+aes = "0.8"
+cbc = { version = "0.1", features = ["alloc"] }
+hmac = "0.12"
+sha2 = "0.10"
+pbkdf2 = { version = "0.12", features = ["simple"] }
+argon2 = "0.5"
+rand = "0.8"
+subtle = "2"
+base64 = "0.22"
+hex = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

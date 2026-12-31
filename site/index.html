@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      const s = localStorage.getItem("color-scheme");
+      document.querySelector('meta[name="color-scheme"]').content =
+        s === "light" || s === "dark" ? s : "light dark";
+    } catch {}
+  </script>
+  <title>Secret Vault Gateway — Local-only Secrets &amp; MCP Gateway</title>
+  <meta name="description" content="Deployment, operations, OpenAPI 3.1, and MCP documentation for Secret Vault Gateway — a local-only Rust + Axum + SQLite (AES-256-GCM) + Vaultwarden E2E gateway built for AI agents.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230b6b5a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z'/%3E%3Ccircle cx='12' cy='11' r='2'/%3E%3Cpath d='M12 13v3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./assets/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to content</a>
+
+  <header class="site-header">
+    <div class="header-left">
+      <button type="button" class="menu-toggle" data-menu-toggle aria-controls="sidebar" aria-expanded="false" aria-label="Toggle navigation menu">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 7h16M4 12h16M4 17h16"/>
+        </svg>
+      </button>
+      <a class="brand" href="#overview">
+        <svg class="brand-mark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3l7 3v6c0 4.5-3 7.8-7 9-4-1.2-7-4.5-7-9V6l7-3z"/>
+          <circle cx="12" cy="11" r="2"/>
+          <path d="M12 13v3"/>
+        </svg>
+        <span>Secret Vault Gateway</span>
+      </a>
+      <span class="version-tag">v0.1.0</span>
+    </div>
+
+    <nav class="header-nav" aria-label="Primary navigation">
+      <a href="#deployment">Deploy</a>
+      <a href="#operations">Operations</a>
+      <a href="#api-explorer">API</a>
+      <a href="#mcp">MCP</a>
+      <a href="#ai-prompt">AI Prompt</a>
+    </nav>
+
+    <div class="header-actions">
+      <a class="lang-switch" href="./zh/" data-lang-switch hreflang="zh-CN" aria-label="Switch language to Simplified Chinese">中文</a>
+      <button type="button" class="icon-btn theme-toggle" data-theme-toggle aria-label="Toggle light or dark theme">
+        <svg class="icon-to-dark" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+        </svg>
+        <svg class="icon-to-light" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>
+        </svg>
+      </button>
+      <a class="icon-btn" href="https://github.com/open-onion/secret-vault" target="_blank" rel="noopener noreferrer" aria-label="GitHub repository">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <path d="M12 .5a11.5 11.5 0 0 0-3.6 22.4c.6.1.8-.3.8-.6v-2c-3.2.7-3.9-1.5-3.9-1.5-.5-1.4-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.7-1.6-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.7.9 1.2 1.9 1.2 3.2 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A11.5 11.5 0 0 0 12 .5z"/>
+        </svg>
+      </a>
+    </div>
+  </header>
+
+  <div class="drawer-backdrop" data-drawer-backdrop></div>
+
+  <div class="doc-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Documentation sections">
+      <nav class="sidebar-nav" aria-label="Table of contents">
+        <div>
+          <p class="nav-group-title">Introduction</p>
+          <ul class="nav-list">
+            <li><a href="#overview">Overview</a></li>
+            <li><a href="#architecture">Security Architecture</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="nav-group-title">Deployment</p>
+          <ul class="nav-list">
+            <li><a href="#deployment">Quick Start &amp; Config Builder</a></li>
+            <li><a href="#env-vars">Environment Variables</a></li>
+            <li><a href="#vaultwarden">Vaultwarden E2E Sync</a></li>
+            <li><a href="#health-timing">Health Check &amp; Proxy Notes</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="nav-group-title">Operations</p>
+          <ul class="nav-list">
+            <li><a href="#operations">Daily Workflows</a></li>
+            <li><a href="#policies">Policy &amp; Approval Matrix</a></li>
+            <li><a href="#backup">Backup, Restore &amp; Upgrades</a></li>
+            <li><a href="#troubleshooting">Troubleshooting</a></li>
+          </ul>
+        </div>
+        <div>
+          <p class="nav-group-title">Reference</p>
+          <ul class="nav-list">
+            <li><a href="#api-explorer">OpenAPI 3.1 Explorer</a></li>
+            <li><a href="#mcp">MCP Tools (10)</a></li>
+            <li><a href="#ai-prompt">AI Agent Prompt</a></li>
+            <li><a href="#security">Security Guidelines</a></li>
+          </ul>
+        </div>
+      </nav>
+
+      <div class="sidebar-downloads" aria-label="Raw specification files">
+        <p class="nav-group-title">Direct Files</p>
+        <a href="./openapi.yaml" download>openapi.yaml <span>EN</span></a>
+        <a href="./openapi.zh-CN.yaml" download>openapi.zh-CN.yaml <span>ZH</span></a>
+        <a href="./AI_PROMPT.md" download>AI_PROMPT.md <span>EN</span></a>
+        <a href="./AI_PROMPT.zh-CN.md" download>AI_PROMPT.zh-CN.md <span>ZH</span></a>
+        <a href="./llms.txt">llms.txt <span>TXT</span></a>
+      </div>
+    </aside>
+
+    <main id="main-content" class="main-content">
+      <div class="doc-column">
+
+        <!-- OVERVIEW -->
+        <section id="overview" class="doc-section" tabindex="-1">
+          <h1>Secret Vault Gateway</h1>
+          <p class="lead">
+            A local-only secret and credential gateway built with Rust, Axum, SQLite envelope encryption, and co-located Vaultwarden E2E sync, giving AI agents safe, gated access through Streamable HTTP MCP and REST.
+          </p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#deployment">Deploy with Docker Compose</a>
+            <a class="btn" href="#api-explorer">Explore OpenAPI 3.1</a>
+            <a class="btn" href="https://github.com/open-onion/secret-vault" target="_blank" rel="noopener noreferrer">Source on GitHub</a>
+          </div>
+
+          <div class="spec-strip">
+            <div class="spec-cell">
+              <div class="spec-label">Gateway Bind</div>
+              <div class="spec-value">127.0.0.1:4789</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-label">Vaultwarden Bind</div>
+              <div class="spec-value">127.0.0.1:8222</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-label">Encryption</div>
+              <div class="spec-value">AES-256-GCM / DEK</div>
+            </div>
+            <div class="spec-cell">
+              <div class="spec-label">Interfaces</div>
+              <div class="spec-value">19 REST · 10 MCP</div>
+            </div>
+          </div>
+
+          <h2 class="sr-only">Core Capabilities</h2>
+          <div class="feature-ledger">
+            <div class="feature-entry">
+              <h3>Freeform Secret Storage</h3>
+              <p>Store arbitrary text, <code>.env</code> snippets, DSNs, SSH private keys, structured <code>fields</code>, and binary/text attachments (up to 10 MB per file). Your agent writes a searchable summary without exposing raw secrets.</p>
+            </div>
+            <div class="feature-entry">
+              <h3>Zero-Plaintext Discovery</h3>
+              <p>SQLite FTS5 <code>trigram</code> indexing plus weighted CJK/English scoring powers natural-language lookup. <code>list</code>, <code>search</code>, <code>describe</code>, <code>expiring</code>, and <code>audit</code> never return secret values.</p>
+            </div>
+            <div class="feature-entry">
+              <h3>Two-Phase AI Policy Gate</h3>
+              <p>Defaults every item to <code>ask</code>: agents inspect metadata first and ask before reading. High-privilege <code>auto</code> items require explicit confirmation to promote; <code>deny</code> items remain hidden and blocked.</p>
+            </div>
+            <div class="feature-entry">
+              <h3>Vaultwarden E2E Sync</h3>
+              <p>Pure-Rust Bitwarden client crypto (PBKDF2-SHA256 / Argon2id, HKDF-Expand, AES-256-CBC + HMAC-SHA256) syncs over the private Compose network while preserving local AI descriptions and policies.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ARCHITECTURE -->
+        <section id="architecture" class="doc-section" tabindex="-1">
+          <h2>Security Architecture</h2>
+          <p class="prose">
+            All requests enter through a loopback-bound listener guarded by a strict <code>Host</code> header allowlist and an optional Bearer token. Payloads are sealed with per-record random 256-bit data encryption keys (DEKs) bound to their record ID via AES-256-GCM associated data (AAD).
+          </p>
+
+          <figure class="diagram-frame">
+            <svg viewBox="0 0 820 265" role="img" aria-label="Architecture diagram showing AI Agent and curl callers passing through Loopback Guard, Policy Gate, Envelope Crypto, and persisting to SQLite WAL or syncing with Vaultwarden">
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="currentColor" opacity="0.72"/>
+                </marker>
+              </defs>
+
+              <!-- Background group: Compose internal network -->
+              <rect x="206" y="12" width="602" height="241" rx="8" fill="none" stroke="currentColor" stroke-opacity="0.22" stroke-dasharray="5 4"/>
+              <text x="220" y="32" font-size="11" font-family="ui-monospace, monospace" fill="currentColor" opacity="0.62">docker compose internal network (host bind: 127.0.0.1 only)</text>
+
+              <!-- Callers -->
+              <rect x="14" y="64" width="150" height="58" rx="6" fill="var(--surface)" stroke="currentColor" stroke-opacity="0.32"/>
+              <text x="89" y="88" text-anchor="middle" font-size="12.5" font-weight="650" fill="currentColor">AI Agent (MCP)</text>
+              <text x="89" y="107" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="currentColor" opacity="0.68">POST /mcp</text>
+
+              <rect x="14" y="148" width="150" height="58" rx="6" fill="var(--surface)" stroke="currentColor" stroke-opacity="0.32"/>
+              <text x="89" y="172" text-anchor="middle" font-size="12.5" font-weight="650" fill="currentColor">Owner / curl</text>
+              <text x="89" y="191" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="currentColor" opacity="0.68">/api/* · /openapi.yaml</text>
+
+              <!-- Loopback Guard -->
+              <rect x="228" y="64" width="150" height="142" rx="6" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.4"/>
+              <text x="303" y="96" text-anchor="middle" font-size="12.5" font-weight="700" fill="var(--accent)">Loopback Guard</text>
+              <text x="303" y="118" text-anchor="middle" font-size="10.5" font-family="ui-monospace, monospace" fill="currentColor">127.0.0.1:4789</text>
+              <text x="303" y="142" text-anchor="middle" font-size="10.5" fill="currentColor" opacity="0.78">Host allowlist</text>
+              <text x="303" y="160" text-anchor="middle" font-size="10.5" fill="currentColor" opacity="0.78">Optional Bearer</text>
+              <text x="303" y="182" text-anchor="middle" font-size="9.5" font-family="ui-monospace, monospace" fill="currentColor" opacity="0.6">/health exempt</text>
+
+              <!-- Policy Gate -->
+              <rect x="420" y="64" width="160" height="142" rx="6" fill="var(--surface)" stroke="currentColor" stroke-opacity="0.35"/>
+              <text x="500" y="92" text-anchor="middle" font-size="12.5" font-weight="700" fill="currentColor">Policy Gate</text>
+              <rect x="438" y="106" width="124" height="22" rx="4" fill="var(--accent-soft)"/>
+              <text x="500" y="121" text-anchor="middle" font-size="10" font-family="ui-monospace, monospace" font-weight="700" fill="var(--accent)">auto → direct read</text>
+              <rect x="438" y="135" width="124" height="22" rx="4" fill="var(--warn-soft)"/>
+              <text x="500" y="150" text-anchor="middle" font-size="10" font-family="ui-monospace, monospace" font-weight="700" fill="var(--warn)">ask → confirm / JIT</text>
+              <rect x="438" y="164" width="124" height="22" rx="4" fill="var(--danger-soft)"/>
+              <text x="500" y="179" text-anchor="middle" font-size="10" font-family="ui-monospace, monospace" font-weight="700" fill="var(--danger)">deny → blocked</text>
+
+              <!-- SQLite Envelope Crypto -->
+              <rect x="622" y="50" width="168" height="84" rx="6" fill="var(--surface)" stroke="currentColor" stroke-opacity="0.35"/>
+              <text x="706" y="75" text-anchor="middle" font-size="12.2" font-weight="700" fill="currentColor">SQLite WAL + FTS5</text>
+              <text x="706" y="96" text-anchor="middle" font-size="10.2" font-family="ui-monospace, monospace" fill="currentColor" opacity="0.75">KEK → DEK → GCM</text>
+              <text x="706" y="115" text-anchor="middle" font-size="10" font-family="ui-monospace, monospace" fill="currentColor" opacity="0.62">./data/vault.sqlite</text>
+
+              <!-- Vaultwarden -->
+              <rect x="622" y="152" width="168" height="78" rx="6" fill="var(--surface)" stroke="currentColor" stroke-opacity="0.35"/>
+              <text x="706" y="177" text-anchor="middle" font-size="12.2" font-weight="700" fill="currentColor">Vaultwarden</text>
+              <text x="706" y="196" text-anchor="middle" font-size="10" font-family="ui-monospace, monospace" fill="currentColor" opacity="0.75">CBC + HMAC E2E sync</text>
+              <text x="706" y="214" text-anchor="middle" font-size="10" font-family="ui-monospace, monospace" fill="currentColor" opacity="0.62">127.0.0.1:8222</text>
+
+              <!-- Arrows -->
+              <line x1="164" y1="93" x2="225" y2="112" stroke="currentColor" stroke-opacity="0.62" stroke-width="1.4" marker-end="url(#arrow)"/>
+              <line x1="164" y1="177" x2="225" y2="158" stroke="currentColor" stroke-opacity="0.62" stroke-width="1.4" marker-end="url(#arrow)"/>
+              <line x1="378" y1="135" x2="417" y2="135" stroke="currentColor" stroke-opacity="0.62" stroke-width="1.4" marker-end="url(#arrow)"/>
+              <line x1="580" y1="112" x2="619" y2="94" stroke="currentColor" stroke-opacity="0.62" stroke-width="1.4" marker-end="url(#arrow)"/>
+              <line x1="580" y1="160" x2="619" y2="188" stroke="currentColor" stroke-opacity="0.62" stroke-width="1.4" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+            </svg>
+            <figcaption class="diagram-caption">
+              Request path inside <code>secret-vault-gateway</code>. Every operation records a zero-plaintext audit entry in SQLite. Master key lives in <code>./data/.master.key</code> (0600) or <code>MASTER_KEY_HEX</code>.
+            </figcaption>
+          </figure>
+        </section>
+
+        <!-- DEPLOYMENT + INTERACTIVE STUDIO -->
+        <section id="deployment" class="doc-section" tabindex="-1">
+          <h2>Deployment &amp; Configuration Builder</h2>
+          <p class="prose">
+            Clone the repository and configure your stack below. The generator updates the exact <code>.env</code> file, startup command, MCP client config, and every <code>curl</code> example in the API Explorer.
+          </p>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>bash · Clone repository</span>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-clone" aria-label="Copy clone command">
+                  <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                </button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+            <pre><code id="cmd-clone">git clone https://github.com/open-onion/secret-vault.git
+cd secret-vault</code></pre>
+          </div>
+
+          <div class="config-studio" aria-label="Interactive deployment configuration builder">
+            <div class="config-controls">
+              <div class="control-group">
+                <span class="control-label">Runtime</span>
+                <div class="segmented" role="group" aria-label="Runtime selection">
+                  <button type="button" data-runtime="compose" aria-pressed="true">Docker Compose</button>
+                  <button type="button" data-runtime="kiri" aria-pressed="false">Kiri</button>
+                  <button type="button" data-runtime="cargo" aria-pressed="false">Cargo Source</button>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <span class="control-label">Approval Mode (<code>APPROVAL_MODE</code>)</span>
+                <div class="segmented" role="group" aria-label="Approval mode selection">
+                  <button type="button" data-approval="chat" aria-pressed="true">chat (default)</button>
+                  <button type="button" data-approval="approve" aria-pressed="false">approve (tickets)</button>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <label class="check-row">
+                  <input type="checkbox" id="gen-use-token">
+                  <span>Require Bearer token (<code>GATEWAY_API_TOKEN</code>)</span>
+                </label>
+                <div id="gen-token-wrap" hidden>
+                  <div class="input-row">
+                    <input type="text" id="gen-token-input" class="text-input" placeholder="Paste or generate token" aria-label="Gateway API token">
+                    <button type="button" id="gen-random-token" class="btn">Generate</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="control-group">
+                <label class="check-row">
+                  <input type="checkbox" id="gen-use-vw">
+                  <span>Enable Vaultwarden E2E sync</span>
+                </label>
+                <div id="gen-vw-wrap" class="vw-fields" hidden>
+                  <input type="email" id="gen-vw-email" class="text-input" value="owner@example.local" aria-label="Vaultwarden email">
+                  <select id="gen-vw-policy" class="text-input" aria-label="Default policy for synced Vaultwarden items">
+                    <option value="ask">VW_DEFAULT_POLICY=ask</option>
+                    <option value="deny">VW_DEFAULT_POLICY=deny</option>
+                    <option value="auto">VW_DEFAULT_POLICY=auto</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="config-outputs">
+              <div class="code-block">
+                <div class="code-header">
+                  <span>.env</span>
+                  <span class="copy">
+                    <button type="button" class="copy-button" command="--copy" commandfor="gen-env" aria-label="Copy generated .env file">
+                      <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                </div>
+                <pre><code id="gen-env"></code></pre>
+              </div>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>bash · Start &amp; verify</span>
+                  <span class="copy">
+                    <button type="button" class="copy-button" command="--copy" commandfor="gen-cmd" aria-label="Copy startup command">
+                      <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                </div>
+                <pre><code id="gen-cmd"></code></pre>
+              </div>
+
+              <div class="code-block">
+                <div class="code-header">
+                  <span>json · MCP client config</span>
+                  <span class="copy">
+                    <button type="button" class="copy-button" command="--copy" commandfor="gen-mcp" aria-label="Copy MCP client JSON configuration">
+                      <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                      <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                    </button>
+                    <span class="tip" role="status"></span>
+                  </span>
+                </div>
+                <pre><code id="gen-mcp"></code></pre>
+              </div>
+            </div>
+          </div>
+
+          <div class="callout callout-info">
+            <p><strong>Persistent host directory:</strong> Everything lives under <code>./data/</code>: <code>vault.sqlite</code>, <code>.master.key</code> (0600), and <code>vaultwarden/</code>. Always back up <code>.master.key</code> separately from <code>vault.sqlite</code>.</p>
+          </div>
+        </section>
+
+        <!-- ENV VARS -->
+        <section id="env-vars" class="doc-section" tabindex="-1">
+          <h2>Environment Variables</h2>
+          <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="env-table-caption">
+            <table>
+              <caption id="env-table-caption">Gateway and Compose environment variables</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Variable</th>
+                  <th scope="col">Default</th>
+                  <th scope="col">Description</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>BIND_ADDR</code></th>
+                  <td data-label="Default"><code>0.0.0.0:4789</code></td>
+                  <td data-label="Description">Bind address inside the container namespace. Set <code>127.0.0.1:4789</code> explicitly when running the binary directly on a host.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>DATA_DIR</code></th>
+                  <td data-label="Default"><code>./data</code> (<code>/data</code>)</td>
+                  <td data-label="Description">Directory containing <code>vault.sqlite</code> and <code>.master.key</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>APPROVAL_MODE</code></th>
+                  <td data-label="Default"><code>chat</code></td>
+                  <td data-label="Description"><code>chat</code> releases <code>ask</code> secrets after <code>user_confirmed=true</code>; <code>approve</code> additionally creates 5-minute tickets requiring <code>POST /api/approvals/{id}/resolve</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>GATEWAY_API_TOKEN</code></th>
+                  <td data-label="Default"><em>empty</em></td>
+                  <td data-label="Description">Optional Bearer token enforced on every route except <code>GET /health</code>. Recommended on shared hosts.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>MASTER_KEY_HEX</code></th>
+                  <td data-label="Default"><em>empty</em></td>
+                  <td data-label="Description">Optional 64-hex-char (32-byte) master key override. When empty, <code>./data/.master.key</code> is auto-generated with mode <code>0600</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>VW_URL</code></th>
+                  <td data-label="Default"><code>http://vaultwarden:80</code></td>
+                  <td data-label="Description">Vaultwarden endpoint reachable by the gateway container.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>VW_EMAIL</code></th>
+                  <td data-label="Default"><em>empty</em></td>
+                  <td data-label="Description">Local Vaultwarden account email for E2E bidirectional sync.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>VW_PASSWORD</code></th>
+                  <td data-label="Default"><em>empty</em></td>
+                  <td data-label="Description">Local Vaultwarden master password (supports PBKDF2-SHA256 &amp; Argon2id).</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>VW_DEFAULT_POLICY</code></th>
+                  <td data-label="Default"><code>ask</code></td>
+                  <td data-label="Description">Default <code>ai_policy</code> assigned to newly pulled Vaultwarden ciphers.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>VW_SIGNUPS_ALLOWED</code></th>
+                  <td data-label="Default"><code>true</code></td>
+                  <td data-label="Description">Forwarded to Vaultwarden <code>SIGNUPS_ALLOWED</code>. Switch to <code>false</code> immediately after creating your local account.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>RUST_LOG</code></th>
+                  <td data-label="Default"><code>secret_vault_gateway=info</code></td>
+                  <td data-label="Description">Tracing subscriber filter expression (e.g. <code>secret_vault_gateway=debug</code>).</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- VAULTWARDEN -->
+        <section id="vaultwarden" class="doc-section" tabindex="-1">
+          <h2>Vaultwarden E2E Sync Setup</h2>
+          <p class="prose">
+            Vaultwarden runs side-by-side at <code>http://127.0.0.1:8222</code> and communicates with the gateway strictly inside the Docker network. Subsequent pulls preserve your custom local AI <code>description</code>, <code>tags</code>, <code>env</code>, <code>ai_policy</code>, and attached <code>files</code>.
+          </p>
+          <ol class="prose">
+            <li>Start the stack with <code>docker compose up -d --build</code>.</li>
+            <li>Open <code>http://127.0.0.1:8222</code> in a browser and register your local Vaultwarden account.</li>
+            <li>Populate <code>VW_EMAIL</code> and <code>VW_PASSWORD</code> in <code>.env</code>, and change <code>VW_SIGNUPS_ALLOWED=false</code> to lock registration.</li>
+            <li>Apply changes via <code>docker compose up -d</code>.</li>
+            <li>Verify status and run your first bidirectional sync:</li>
+          </ol>
+
+          <div class="code-block">
+            <div class="code-header">
+              <span>bash · Check Vaultwarden &amp; sync</span>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-vw" aria-label="Copy Vaultwarden sync commands">
+                  <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                </button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+            <pre><code id="cmd-vw">curl -fsS --noproxy '*' http://127.0.0.1:4789/api/vw/status
+curl -fsS --noproxy '*' -X POST http://127.0.0.1:4789/api/vw/sync
+# Push one local secret as an encrypted Secure Note (type=2):
+curl -fsS --noproxy '*' -X POST http://127.0.0.1:4789/api/vw/push/sec_0123456789abcdef</code></pre>
+          </div>
+        </section>
+
+        <!-- HEALTH TIMING -->
+        <section id="health-timing" class="doc-section" tabindex="-1">
+          <h2>Health Check Timing &amp; Proxy Notes</h2>
+          <div class="callout callout-warn">
+            <p><strong>Why Docker may show <code>health: starting</code> for up to 60 seconds:</strong> Both services usually become HTTP-ready in <strong>under 1 second</strong>. Upstream <code>vaultwarden/server:latest</code> schedules its first Docker <code>HEALTHCHECK</code> after a 60-second interval, while <code>secret-vault-gateway</code> probes every 15 seconds. Test actual readiness directly against <code>/health</code> and <code>/alive</code>.</p>
+          </div>
+          <p class="prose">
+            If your shell exports <code>HTTP_PROXY</code>, <code>HTTPS_PROXY</code>, or <code>ALL_PROXY</code>, always pass <code>--noproxy '*'</code> to <code>curl</code> (or add <code>127.0.0.1,localhost</code> to <code>NO_PROXY</code>) so loopback requests never detour through a proxy.
+          </p>
+        </section>
+
+        <!-- OPERATIONS -->
+        <section id="operations" class="doc-section" tabindex="-1">
+          <h2>Daily Operations</h2>
+          <p class="prose">
+            For high-sensitivity secrets (root keys, production databases, banking logins), insert directly via local <code>curl</code> so plaintext never enters an AI conversation log.
+          </p>
+
+          <h3>Save, Search, Read &amp; Audit</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>bash · Core lifecycle</span>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-ops" aria-label="Copy daily operation commands">
+                  <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                </button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+            <pre><code id="cmd-ops"># 1. Insert freeform secret (plaintext never echoed back)
+curl -fsS --noproxy '*' -X POST http://127.0.0.1:4789/api/secrets \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "title": "Example DNS API Token",
+    "description": "Manages DNS records for example.com (Zone:Read, DNS:Edit)",
+    "content": "Token: &lt;YOUR_TOKEN&gt;\nZone: example.com",
+    "tags": ["dns", "prod"],
+    "env": "prod",
+    "expires_at": "2027-01-01",
+    "ai_policy": "ask"
+  }'
+
+# 2. List &amp; search (zero plaintext)
+curl -fsS --noproxy '*' 'http://127.0.0.1:4789/api/secrets'
+curl -fsS --noproxy '*' --get --data-urlencode 'q=dns example.com' \
+  http://127.0.0.1:4789/api/secrets/search
+
+# 3. Controlled read (ask requires user_confirmed=true)
+curl -fsS --noproxy '*' -X POST http://127.0.0.1:4789/api/secrets/sec_0123456789abcdef/get \
+  -H 'Content-Type: application/json' \
+  -d '{"reason":"update A record","user_confirmed":true,"client_name":"owner"}'
+
+# 4. Expiration alerts &amp; zero-plaintext audit logs
+curl -fsS --noproxy '*' 'http://127.0.0.1:4789/api/secrets/expiring?days=30'
+curl -fsS --noproxy '*' 'http://127.0.0.1:4789/api/audits?limit=50'</code></pre>
+          </div>
+
+          <h3>Update Merge Rules</h3>
+          <ul class="prose">
+            <li><code>content: ""</code> clears stored freeform text; omitting <code>content</code> leaves it untouched.</li>
+            <li><code>fields</code> merges per key; setting any key to <code>""</code> removes that key.</li>
+            <li><code>files</code> replaces the entire attachment list when provided (each file ≤ 10 MB decoded; basename only).</li>
+            <li><code>expires_at: ""</code> clears the expiration date.</li>
+            <li>Promoting an item to <code>ai_policy: "auto"</code> or deleting requires <code>user_confirmed=true</code> (otherwise <code>403 Forbidden</code>).</li>
+          </ul>
+        </section>
+
+        <!-- POLICY MATRIX -->
+        <section id="policies" class="doc-section" tabindex="-1">
+          <h2>Policy &amp; Approval Matrix</h2>
+          <p class="prose">
+            <code>POST /api/secrets/{id}/get</code> returns HTTP <code>200 OK</code> for all five business outcomes; callers branch on the response body's <code>status</code> field (<code>granted</code>, <code>needs_user_confirmation</code>, <code>pending_approval</code>, <code>denied</code>, or <code>not_found</code>).
+          </p>
+
+          <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="policy-table-caption">
+            <table>
+              <caption id="policy-table-caption">AI retrieval behavior by policy and approval mode</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Policy</th>
+                  <th scope="col">Default List/Search</th>
+                  <th scope="col"><code>user_confirmed=false</code></th>
+                  <th scope="col"><code>true</code> (<code>chat</code>)</th>
+                  <th scope="col"><code>true</code> (<code>approve</code>)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><span class="badge badge-ask">ask</span></th>
+                  <td data-label="Default List/Search">Visible</td>
+                  <td data-label="user_confirmed=false"><code>needs_user_confirmation</code></td>
+                  <td data-label="true (chat)"><code>granted</code> (<code>chat_confirmed</code>)</td>
+                  <td data-label="true (approve)"><code>pending_approval</code> or <code>lease</code></td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="badge badge-auto">auto</span></th>
+                  <td data-label="Default List/Search">Visible</td>
+                  <td data-label="user_confirmed=false"><code>granted</code> (<code>auto</code>)</td>
+                  <td data-label="true (chat)"><code>granted</code> (<code>auto</code>)</td>
+                  <td data-label="true (approve)"><code>granted</code> (<code>auto</code>)</td>
+                </tr>
+                <tr>
+                  <th scope="row"><span class="badge badge-deny">deny</span></th>
+                  <td data-label="Default List/Search">Hidden unless <code>include_denied=true</code></td>
+                  <td data-label="user_confirmed=false"><code>denied</code></td>
+                  <td data-label="true (chat)"><code>denied</code></td>
+                  <td data-label="true (approve)"><code>denied</code></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Ticketed Approval &amp; JIT Leases (<code>APPROVAL_MODE=approve</code>)</h3>
+          <div class="code-block">
+            <div class="code-header">
+              <span>bash · Approve, collect &amp; revoke leases</span>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-apr" aria-label="Copy approval workflow commands">
+                  <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                </button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+            <pre><code id="cmd-apr">curl -fsS --noproxy '*' 'http://127.0.0.1:4789/api/approvals'
+curl -fsS --noproxy '*' -X POST 'http://127.0.0.1:4789/api/approvals/apr_0123456789abcdef/resolve' \
+  -H 'Content-Type: application/json' \
+  -d '{"decision":"approved","lease_seconds":600}'
+curl -fsS --noproxy '*' 'http://127.0.0.1:4789/api/approvals/apr_0123456789abcdef/collect'
+# Emergency revoke all active leases:
+curl -fsS --noproxy '*' -X POST 'http://127.0.0.1:4789/api/leases/revoke-all'</code></pre>
+          </div>
+        </section>
+
+        <!-- BACKUP -->
+        <section id="backup" class="doc-section" tabindex="-1">
+          <h2>Backup, Restore &amp; Upgrades</h2>
+          <p class="prose">
+            Stop both containers briefly (~2 seconds) before archiving so SQLite WAL frames are flushed cleanly. Keep <code>./data/.master.key</code> in a separate offline backup from the archive if you want split custody.
+          </p>
+          <div class="code-block">
+            <div class="code-header">
+              <span>bash · Atomic backup &amp; upgrade</span>
+              <span class="copy">
+                <button type="button" class="copy-button" command="--copy" commandfor="cmd-backup" aria-label="Copy backup and upgrade commands">
+                  <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                </button>
+                <span class="tip" role="status"></span>
+              </span>
+            </div>
+            <pre><code id="cmd-backup">mkdir -p ./backups
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+docker compose stop vault-gateway vaultwarden
+tar -czf "./backups/secret-vault-${STAMP}.tar.gz" ./data/
+chmod 600 "./backups/secret-vault-${STAMP}.tar.gz"
+docker compose start vaultwarden vault-gateway
+
+# Upgrade after backing up:
+git pull --ff-only
+docker compose up -d --build
+curl -fsS --noproxy '*' http://127.0.0.1:4789/health</code></pre>
+          </div>
+        </section>
+
+        <!-- TROUBLESHOOTING -->
+        <section id="troubleshooting" class="doc-section" tabindex="-1">
+          <h2>Troubleshooting</h2>
+          <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="trouble-table-caption">
+            <table>
+              <caption id="trouble-table-caption">Common symptoms and resolutions</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Symptom</th>
+                  <th scope="col">Cause</th>
+                  <th scope="col">Resolution</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>403 non-local Host</code></th>
+                  <td data-label="Cause">Request <code>Host</code> outside allowlist</td>
+                  <td data-label="Resolution">Call via <code>http://127.0.0.1:4789</code> or <code>localhost</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>401 invalid Bearer token</code></th>
+                  <td data-label="Cause"><code>GATEWAY_API_TOKEN</code> is enabled</td>
+                  <td data-label="Resolution">Include <code>Authorization: Bearer &lt;token&gt;</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Proxy error on loopback</th>
+                  <td data-label="Cause"><code>HTTP_PROXY</code> / <code>HTTPS_PROXY</code> set</td>
+                  <td data-label="Resolution">Pass <code>--noproxy '*'</code> or update <code>NO_PROXY</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>health: starting</code> ~60s</th>
+                  <td data-label="Cause">Waiting for initial Docker health tick</td>
+                  <td data-label="Resolution">Query <code>/health</code> and <code>:8222/alive</code> directly.</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>aes-gcm auth failed</code></th>
+                  <td data-label="Cause">Mismatched master key</td>
+                  <td data-label="Resolution">Restore the original <code>.master.key</code> or <code>MASTER_KEY_HEX</code>.</td>
+                </tr>
+                <tr>
+                  <th scope="row">Vaultwarden HTTP 401</th>
+                  <td data-label="Cause">Wrong credentials or missing account</td>
+                  <td data-label="Resolution">Verify account at <code>:8222</code> and re-run <code>docker compose up -d</code>.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- OPENAPI EXPLORER -->
+        <section id="api-explorer" class="doc-section" tabindex="-1">
+          <h2>OpenAPI 3.1 Explorer</h2>
+          <p class="prose">
+            Generated directly from <a href="./openapi.yaml" download>openapi.yaml</a> (16 paths, 19 operations). If you enabled a Bearer token in the Configuration Builder above, every generated <code>curl</code> snippet automatically includes the header.
+          </p>
+
+          <div class="api-toolbar">
+            <div class="api-search-row">
+              <label class="sr-only" for="api-search">Filter API endpoints</label>
+              <input type="search" id="api-search" class="api-search" placeholder="Search path, method, summary, or description...">
+              <span id="api-count" class="api-count" aria-live="polite"></span>
+            </div>
+            <div id="api-tags" class="tag-filters" role="group" aria-label="Filter endpoints by tag"></div>
+          </div>
+
+          <div id="api-list" class="api-list"></div>
+        </section>
+
+        <!-- MCP TOOLS -->
+        <section id="mcp" class="doc-section" tabindex="-1">
+          <h2>MCP Tools Reference</h2>
+          <p class="prose">
+            <code>POST http://127.0.0.1:4789/mcp</code> implements Streamable HTTP MCP (JSON-RPC 2.0, protocol version <code>2025-03-26</code>) with 10 built-in tools. Notifications without an <code>id</code> return <code>202 Accepted</code>.
+          </p>
+
+          <div class="table-wrapper" tabindex="0" role="region" aria-labelledby="mcp-table-caption">
+            <table>
+              <caption id="mcp-table-caption">Built-in Streamable HTTP MCP tools</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Tool Name</th>
+                  <th scope="col">Required Args</th>
+                  <th scope="col">Purpose</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr><th scope="row"><code>vault_save</code></th><td data-label="Required Args"><code>title</code>, <code>description</code></td><td data-label="Purpose">Encrypt and save freeform text, <code>fields</code>, or <code>files</code> (default <code>ask</code>).</td></tr>
+                <tr><th scope="row"><code>vault_list</code></th><td data-label="Required Args">None</td><td data-label="Purpose">List metadata for all secrets (zero plaintext).</td></tr>
+                <tr><th scope="row"><code>vault_search</code></th><td data-label="Required Args">None</td><td data-label="Purpose">Fuzzy CJK + English lookup via <code>query</code> (zero plaintext).</td></tr>
+                <tr><th scope="row"><code>vault_get</code></th><td data-label="Required Args"><code>secret_id</code>, <code>reason</code></td><td data-label="Purpose">Policy-gated retrieval (<code>ask</code> needs <code>user_confirmed=true</code>).</td></tr>
+                <tr><th scope="row"><code>vault_update</code></th><td data-label="Required Args"><code>secret_id</code></td><td data-label="Purpose">Patch metadata, content, fields, files, expiry, or policy.</td></tr>
+                <tr><th scope="row"><code>vault_delete</code></th><td data-label="Required Args"><code>secret_id</code>, <code>user_confirmed</code></td><td data-label="Purpose">Delete item permanently after explicit user confirmation.</td></tr>
+                <tr><th scope="row"><code>vault_list_expiring</code></th><td data-label="Required Args">None</td><td data-label="Purpose">List expired or soon-expiring items (default <code>days=30</code>).</td></tr>
+                <tr><th scope="row"><code>vault_audit</code></th><td data-label="Required Args">None</td><td data-label="Purpose">Fetch zero-plaintext audit log entries (default <code>limit=30</code>).</td></tr>
+                <tr><th scope="row"><code>vault_vw_status</code></th><td data-label="Required Args">None</td><td data-label="Purpose">Check co-located Vaultwarden reachability &amp; auth state.</td></tr>
+                <tr><th scope="row"><code>vault_vw_sync</code></th><td data-label="Required Args">None</td><td data-label="Purpose">Run bidirectional E2E encrypted sync with Vaultwarden.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- AI PROMPT STUDIO -->
+        <section id="ai-prompt" class="doc-section" tabindex="-1">
+          <h2>AI Agent Prompt</h2>
+          <p class="prose">
+            Paste the rules below into your agent's system prompt, rules file, or chat opener. Download the complete files directly: <a href="./AI_PROMPT.md" download>AI_PROMPT.md</a> · <a href="./AI_PROMPT.zh-CN.md" download>AI_PROMPT.zh-CN.md</a>.
+          </p>
+
+          <div class="hero-actions" style="margin-block:0.8rem 0.9rem">
+            <div class="segmented" role="group" aria-label="Prompt variant">
+              <button type="button" data-prompt-tab="mcp" aria-pressed="true">MCP &amp; Safety Rules</button>
+              <button type="button" data-prompt-tab="curl" aria-pressed="false">curl Cheatsheet</button>
+            </div>
+          </div>
+
+          <div data-prompt-panel="mcp">
+            <div class="code-block">
+              <div class="code-header">
+                <span>markdown · System prompt</span>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="prompt-en-mcp" aria-label="Copy AI agent prompt">
+                    <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  </button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+              <pre><code id="prompt-en-mcp">You are connected to the local-only `secret-vault-gateway` (`http://127.0.0.1:4789`):
+- Streamable HTTP MCP endpoint: `POST http://127.0.0.1:4789/mcp`
+- REST API: `http://127.0.0.1:4789/api/...` (always pass `--noproxy '*'` with curl)
+- OpenAPI 3.1 spec: `GET http://127.0.0.1:4789/openapi.yaml`
+
+0. If unreachable, ensure Docker/OrbStack/Colima/Kiri is running, run `docker start secret-vault-vaultwarden secret-vault-gateway`, and wait for `GET /health` to return `{"status":"ok"}`.
+1. Saving (`vault_save`): put raw secrets in `content` (optional `fields`/`files`), summarize purpose/scope in `description` (NEVER put raw passwords/tokens in `title`, `description`, or `tags`), default `ai_policy="ask"`. Never echo plaintext back in chat.
+2. Discovering (`vault_list`, `vault_search`, `vault_list_expiring`): zero plaintext. `deny` items stay hidden unless the user explicitly asks (`include_denied=true`).
+3. Reading (`vault_get`): ALWAYS search first. `deny` = refuse. `auto` = read directly with `reason`. `ask` = show `id`, `title`, `env`, `description`, and `expires_at` and ask the user before calling `vault_get(..., user_confirmed=true)`.
+4. Updating/Deleting: promoting to `auto` or calling `vault_delete` requires explicit user approval and `user_confirmed=true`.</code></pre>
+            </div>
+          </div>
+
+          <div data-prompt-panel="curl" hidden>
+            <div class="code-block">
+              <div class="code-header">
+                <span>bash · curl quick reference</span>
+                <span class="copy">
+                  <button type="button" class="copy-button" command="--copy" commandfor="prompt-en-curl" aria-label="Copy curl cheatsheet">
+                    <svg class="icon-copy" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    <svg class="icon-check" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                  </button>
+                  <span class="tip" role="status"></span>
+                </span>
+              </div>
+              <pre><code id="prompt-en-curl">curl -fsS --noproxy '*' 'http://127.0.0.1:4789/api/secrets'
+curl -fsS --noproxy '*' --get --data-urlencode 'q=dns' 'http://127.0.0.1:4789/api/secrets/search'
+curl -fsS --noproxy '*' -X POST 'http://127.0.0.1:4789/api/secrets/&lt;id&gt;/get' \
+  -H 'Content-Type: application/json' \
+  -d '{"reason":"task reason","user_confirmed":true,"client_name":"ai-agent"}'
+curl -fsS --noproxy '*' 'http://127.0.0.1:4789/api/secrets/expiring?days=30'
+curl -fsS --noproxy '*' 'http://127.0.0.1:4789/api/audits?limit=20'
+curl -fsS --noproxy '*' -X POST 'http://127.0.0.1:4789/api/vw/sync'</code></pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECURITY -->
+        <section id="security" class="doc-section" tabindex="-1">
+          <h2>Security Guidelines</h2>
+          <div class="callout callout-danger">
+            <p><strong>Plaintext metadata warning:</strong> <code>title</code>, <code>description</code>, <code>tags</code>, <code>env</code>, <code>field_keys</code>, and <code>files[].filename</code> are indexed in plaintext by SQLite FTS5 for fast search. <strong>Never place raw passwords, API keys, or tokens in those fields.</strong></p>
+          </div>
+          <ul class="prose">
+            <li>Keep both ports strictly on <code>127.0.0.1</code>; do not expose the gateway directly to a LAN or the public internet.</li>
+            <li>Never commit <code>./data/</code>, <code>.env</code>, <code>*.sqlite*</code>, or <code>*.key</code> to version control.</li>
+            <li>Disable Vaultwarden signups (<code>VW_SIGNUPS_ALLOWED=false</code>) right after registering your local account.</li>
+            <li>Report vulnerabilities privately via <a href="https://github.com/open-onion/secret-vault/security/advisories/new" target="_blank" rel="noopener noreferrer">GitHub Security Advisories</a>.</li>
+          </ul>
+        </section>
+
+        <footer class="site-footer">
+          <div>MIT License © 2026 <strong>open-onion</strong> contributors · Built for local-first AI agent workflows.</div>
+          <div class="footer-links">
+            <a href="./zh/" data-lang-switch>简体中文</a>
+            <a href="./openapi.yaml" download>OpenAPI 3.1</a>
+            <a href="./llms.txt">llms.txt</a>
+            <a href="https://github.com/open-onion/secret-vault" target="_blank" rel="noopener noreferrer">GitHub</a>
+          </div>
+        </footer>
+      </div>
+    </main>
+  </div>
+
+  <script src="./assets/openapi-data.js"></script>
+  <script src="./assets/app.js"></script>
+</body>
+</html>

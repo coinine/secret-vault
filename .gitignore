@@ -1,0 +1,16 @@
+# Build artifacts
+/target
+node_modules/
+
+# Local secrets, SQLite database, master key & Vaultwarden data (NEVER commit!)
+/data
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.key
+.env
+.env.*
+!.env.example
+
+.DS_Store
+*.log
