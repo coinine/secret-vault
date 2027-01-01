@@ -19,7 +19,7 @@
 ## 方式一：Docker Compose（推荐）
 
 ```bash
-git clone https://github.com/open-onion/secret-vault.git
+git clone https://github.com/coinine/secret-vault.git
 cd secret-vault
 cp -n .env.example .env
 ```

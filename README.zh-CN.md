@@ -1,6 +1,6 @@
 # Secret Vault Gateway
 
-[English](./README.md) | **简体中文** · [在线文档站点](https://open-onion.github.io/secret-vault/zh/) · [OpenAPI 3.1](./openapi.zh-CN.yaml) · [AI 提示词](./AI_PROMPT.zh-CN.md)
+[English](./README.md) | **简体中文** · [在线文档站点](https://coinine.github.io/secret-vault/zh/) · [OpenAPI 3.1](./openapi.zh-CN.yaml) · [AI 提示词](./AI_PROMPT.zh-CN.md)
 
 面向 AI 协作设计的**仅限本机**密码与密钥网关（无网关前端界面，纯容器化运行），基于 **Rust + Axum + SQLite（AES-256-GCM 信封加密）+ Vaultwarden E2E 双向同步 + Streamable HTTP MCP** 构建。
 
@@ -23,11 +23,12 @@
 ## 一键启动（Docker Compose）
 
 ```bash
-git clone https://github.com/open-onion/secret-vault.git
+git clone https://github.com/coinine/secret-vault.git
 cd secret-vault
-cp -n .env.example .env   # 可选：自定义审批模式、Bearer Token 或 Vaultwarden 账号
+cp -n .env.example .env   # 可选：自定义镜像地址、审批模式、Bearer Token 或 Vaultwarden 账号
 
-docker compose up -d --build
+# 默认直接拉取 GHCR 多架构预构建镜像（如需本地源码编译可加 --build）
+docker compose up -d
 ```
 
 验证运行状态：
@@ -74,7 +75,7 @@ curl -fsS --noproxy '*' http://127.0.0.1:4789/health
 
 ## 接口与文档总览
 
-- 在线交互文档与部署站点：**[https://open-onion.github.io/secret-vault/zh/](https://open-onion.github.io/secret-vault/zh/)**
+- 在线交互文档与部署站点：**[https://coinine.github.io/secret-vault/zh/](https://coinine.github.io/secret-vault/zh/)**
 - OpenAPI 3.1.0 文件：[openapi.zh-CN.yaml](./openapi.zh-CN.yaml)（中文） · [openapi.yaml](./openapi.yaml)（English）
 - 服务运行时直接获取：`GET http://127.0.0.1:4789/openapi.yaml`
 
@@ -101,6 +102,7 @@ curl -fsS --noproxy '*' http://127.0.0.1:4789/health
 | 文档 | English（默认） | 简体中文 |
 | :--- | :--- | :--- |
 | 部署与初始化 | [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) | [docs/DEPLOYMENT.zh-CN.md](./docs/DEPLOYMENT.zh-CN.md) |
+| 镜像仓库与自动化构建 | [docs/CONTAINER_REGISTRY.md](./docs/CONTAINER_REGISTRY.md) | [docs/CONTAINER_REGISTRY.zh-CN.md](./docs/CONTAINER_REGISTRY.zh-CN.md) |
 | 日常操作与运维 | [docs/OPERATIONS.md](./docs/OPERATIONS.md) | [docs/OPERATIONS.zh-CN.md](./docs/OPERATIONS.zh-CN.md) |
 | AI Agent 提示词 | [AI_PROMPT.md](./AI_PROMPT.md) | [AI_PROMPT.zh-CN.md](./AI_PROMPT.zh-CN.md) |
 | OpenAPI 3.1 规范 | [openapi.yaml](./openapi.yaml) | [openapi.zh-CN.yaml](./openapi.zh-CN.yaml) |
@@ -124,4 +126,4 @@ python3 scripts/validate_specs.py
 
 ## 开源协议
 
-[MIT](./LICENSE) © 2026 open-onion contributors
+[MIT](./LICENSE) © 2026-2027 coinine contributors

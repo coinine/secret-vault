@@ -26,7 +26,7 @@ Secret Vault Gateway is designed as a **local-only, loopback-bound** secrets gat
 
 ## Reporting a Vulnerability
 
-Please report security issues privately through **GitHub Security Advisories** (`Security` → `Report a vulnerability`) on [open-onion/secret-vault](https://github.com/open-onion/secret-vault/security/advisories/new) instead of opening a public issue.
+Please report security issues privately through **GitHub Security Advisories** (`Security` → `Report a vulnerability`) on [coinine/secret-vault](https://github.com/coinine/secret-vault/security/advisories/new) instead of opening a public issue.
 
 Include:
 - Affected commit/version and deployment configuration (redacted — never share real secrets or `.master.key`)

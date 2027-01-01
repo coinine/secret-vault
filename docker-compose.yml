@@ -3,7 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: local-secret-vault-gateway:latest
+    # Defaults to the pre-built multi-arch GHCR image; override VAULT_IMAGE in .env for custom registries
+    # or run `docker compose up -d --build` to build locally from source.
+    image: "${VAULT_IMAGE:-ghcr.io/coinine/secret-vault:latest}"
     container_name: secret-vault-gateway
     restart: unless-stopped
     # Strictly loopback-only on host: never exposed to LAN or public internet

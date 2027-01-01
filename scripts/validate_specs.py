@@ -69,23 +69,7 @@ def main() -> None:
         print(f"ERROR schema mismatch! en-zh={en_schemas - zh_schemas}, zh-en={zh_schemas - en_schemas}", file=sys.stderr)
         sys.exit(1)
 
-    data_js = ROOT / "site" / "assets" / "openapi-data.js"
-    if data_js.exists():
-        raw = data_js.read_text(encoding="utf-8")
-        json_str = raw.split("window.OPENAPI_DATA = ", 1)[1].rstrip().rstrip(";")
-        parsed = json.loads(json_str)
-        assert len(parsed["en"]["operations"]) == len(en_ops)
-        assert len(parsed["zh"]["operations"]) == len(zh_ops)
-        print(f"OK site/assets/openapi-data.js matches ({len(en_ops)} ops each)")
-
-    # Check raw copies match
-    for fname in ("openapi.yaml", "openapi.zh-CN.yaml", "AI_PROMPT.md", "AI_PROMPT.zh-CN.md"):
-        site_copy = ROOT / "site" / fname
-        if site_copy.exists() and site_copy.read_bytes() != (ROOT / fname).read_bytes():
-            print(f"ERROR site/{fname} is out of sync with {fname}", file=sys.stderr)
-            sys.exit(1)
-
-    print("All OpenAPI and site sync checks passed.")
+    print("All OpenAPI validation checks passed.")
 
 
 if __name__ == "__main__":

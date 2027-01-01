@@ -19,7 +19,7 @@ This guide covers deploying **Secret Vault Gateway** together with a co-located 
 ## Option 1: Docker Compose (Recommended)
 
 ```bash
-git clone https://github.com/open-onion/secret-vault.git
+git clone https://github.com/coinine/secret-vault.git
 cd secret-vault
 cp -n .env.example .env
 ```

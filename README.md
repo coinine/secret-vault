@@ -1,6 +1,6 @@
 # Secret Vault Gateway
 
-**English** | [简体中文](./README.zh-CN.md) · [Documentation Site](https://open-onion.github.io/secret-vault/) · [OpenAPI 3.1](./openapi.yaml) · [AI Prompt](./AI_PROMPT.md)
+**English** | [简体中文](./README.zh-CN.md) · [Documentation Site](https://coinine.github.io/secret-vault/) · [OpenAPI 3.1](./openapi.yaml) · [AI Prompt](./AI_PROMPT.md)
 
 A **local-only** secret and credential gateway built with **Rust + Axum + SQLite (AES-256-GCM) + Vaultwarden E2E sync + Streamable HTTP MCP**, designed specifically for safe collaboration with AI agents.
 
@@ -25,11 +25,12 @@ No web UI for the gateway itself — it runs as a lightweight, loopback-bound co
 ## Quick Start (Docker Compose)
 
 ```bash
-git clone https://github.com/open-onion/secret-vault.git
+git clone https://github.com/coinine/secret-vault.git
 cd secret-vault
-cp -n .env.example .env   # Optional: configure approval mode, Bearer token, or Vaultwarden
+cp -n .env.example .env   # Optional: configure approval mode, Bearer token, custom VAULT_IMAGE, or Vaultwarden
 
-docker compose up -d --build
+# Pull pre-built multi-arch image from GHCR (or add --build to compile locally)
+docker compose up -d
 ```
 
 Verify the gateway is healthy:
@@ -76,7 +77,7 @@ Copy [AI_PROMPT.md](./AI_PROMPT.md) (or [AI_PROMPT.zh-CN.md](./AI_PROMPT.zh-CN.m
 
 ## API & MCP Reference
 
-- Full interactive docs & deployment portal: **[https://open-onion.github.io/secret-vault/](https://open-onion.github.io/secret-vault/)**
+- Full interactive docs & deployment portal: **[https://coinine.github.io/secret-vault/](https://coinine.github.io/secret-vault/)**
 - Raw OpenAPI 3.1.0 specs: [openapi.yaml](./openapi.yaml) (English) · [openapi.zh-CN.yaml](./openapi.zh-CN.yaml) (中文)
 - Live runtime spec: `GET http://127.0.0.1:4789/openapi.yaml`
 
@@ -103,6 +104,7 @@ Copy [AI_PROMPT.md](./AI_PROMPT.md) (or [AI_PROMPT.zh-CN.md](./AI_PROMPT.zh-CN.m
 | Guide | English (Default) | 简体中文 |
 | :--- | :--- | :--- |
 | Deployment & Setup | [docs/DEPLOYMENT.md](./docs/DEPLOYMENT.md) | [docs/DEPLOYMENT.zh-CN.md](./docs/DEPLOYMENT.zh-CN.md) |
+| Container Registry & CI/CD | [docs/CONTAINER_REGISTRY.md](./docs/CONTAINER_REGISTRY.md) | [docs/CONTAINER_REGISTRY.zh-CN.md](./docs/CONTAINER_REGISTRY.zh-CN.md) |
 | Operations & Maintenance | [docs/OPERATIONS.md](./docs/OPERATIONS.md) | [docs/OPERATIONS.zh-CN.md](./docs/OPERATIONS.zh-CN.md) |
 | AI Agent Prompt | [AI_PROMPT.md](./AI_PROMPT.md) | [AI_PROMPT.zh-CN.md](./AI_PROMPT.zh-CN.md) |
 | OpenAPI 3.1 Specification | [openapi.yaml](./openapi.yaml) | [openapi.zh-CN.yaml](./openapi.zh-CN.yaml) |
@@ -123,9 +125,8 @@ secret-vault/
 ├── openapi.zh-CN.yaml      # Chinese OpenAPI 3.1 spec
 ├── AI_PROMPT.md            # Agent usage rules (English)
 ├── AI_PROMPT.zh-CN.md      # Agent usage rules (Chinese)
-├── docs/                   # Deployment & Operations Markdown guides (EN + ZH)
-├── site/                   # Bilingual GitHub Pages documentation site (deployed to gh-pages)
-├── scripts/                # Spec validator & site data generator
+├── docs/                   # Deployment, Container Registry & Operations guides (EN + ZH)
+├── scripts/                # OpenAPI spec validator (website lives on the `website` branch)
 └── src/
     ├── main.rs             # Composition root & integration tests
     ├── config.rs           # Environment variable configuration
@@ -154,4 +155,4 @@ python3 scripts/validate_specs.py
 
 ## License
 
-[MIT](./LICENSE) © 2026 open-onion contributors
+[MIT](./LICENSE) © 2026-2027 coinine contributors
