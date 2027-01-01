@@ -1,0 +1,32 @@
+---
+interface Props {
+  lang: 'en' | 'zh';
+}
+const { lang } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const isZh = lang === 'zh';
+---
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div>
+      <strong>Secret Vault Gateway</strong> · MIT License ·{' '}
+      <a href="https://github.com/coinine" target="_blank" rel="noopener noreferrer">coinine</a>
+    </div>
+    <div class="footer-links">
+      <a href={isZh ? `${base}zh/docs/getting-started/` : `${base}docs/getting-started/`}>
+        {isZh ? '文档中心' : 'Documentation'}
+      </a>
+      <a href={isZh ? `${base}zh/docs/container-registry/` : `${base}docs/container-registry/`}>
+        {isZh ? '镜像仓库配置' : 'Container Registry'}
+      </a>
+      <a href={`${base}${isZh ? 'openapi.zh-CN.yaml' : 'openapi.yaml'}`}>OpenAPI 3.1</a>
+      <a href={`${base}${isZh ? 'AI_PROMPT.zh-CN.md' : 'AI_PROMPT.md'}`}>
+        {isZh ? 'AI 提示词' : 'AI Prompt'}
+      </a>
+      <a href="https://github.com/coinine/secret-vault" target="_blank" rel="noopener noreferrer">
+        GitHub
+      </a>
+    </div>
+  </div>
+</footer>

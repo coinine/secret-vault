@@ -1,0 +1,107 @@
+---
+import BaseLayout from './BaseLayout.astro';
+import type { CollectionEntry } from 'astro:content';
+
+interface Heading {
+  depth: number;
+  slug: string;
+  text: string;
+}
+
+interface Props {
+  doc: CollectionEntry<'docs'>;
+  allDocs: CollectionEntry<'docs'>[];
+  headings: Heading[];
+}
+
+const { doc, allDocs, headings } = Astro.props;
+const { lang, title, description, slugId } = doc.data;
+const base = import.meta.env.BASE_URL;
+const isZh = lang === 'zh';
+
+const sortedDocs = [...allDocs].sort((a, b) => a.data.order - b.data.order);
+const groups = new Map<string, CollectionEntry<'docs'>[]>();
+for (const d of sortedDocs) {
+  const arr = groups.get(d.data.section) ?? [];
+  arr.push(d);
+  groups.set(d.data.section, arr);
+}
+
+const idx = sortedDocs.findIndex((d) => d.data.slugId === slugId);
+const prevDoc = idx > 0 ? sortedDocs[idx - 1] : null;
+const nextDoc = idx >= 0 && idx < sortedDocs.length - 1 ? sortedDocs[idx + 1] : null;
+
+const docHref = (id: string) => (isZh ? `${base}zh/docs/${id}/` : `${base}docs/${id}/`);
+const currentPath = isZh ? `/zh/docs/${slugId}/` : `/docs/${slugId}/`;
+const altLangPath = isZh ? `${base}docs/${slugId}/` : `${base}zh/docs/${slugId}/`;
+const visibleHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
+---
+
+<BaseLayout
+  title={title}
+  description={description}
+  lang={lang}
+  currentPath={currentPath}
+  altLangPath={altLangPath}
+>
+  <div class="docs-shell">
+    <aside class="docs-sidebar" aria-label={isZh ? '文档目录' : 'Documentation navigation'}>
+      {[...groups.entries()].map(([section, items]) => (
+        <div class="sidebar-group">
+          <div class="sidebar-heading">{section}</div>
+          <ul class="sidebar-list">
+            {items.map((item) => (
+              <li>
+                <a
+                  href={docHref(item.data.slugId)}
+                  aria-current={item.data.slugId === slugId ? 'page' : undefined}
+                >
+                  {item.data.title}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </aside>
+
+    <article class="docs-article">
+      <header class="docs-article-header">
+        <h1>{title}</h1>
+        <p>{description}</p>
+      </header>
+
+      <div class="prose">
+        <slot />
+      </div>
+
+      <nav class="docs-pager" aria-label={isZh ? '上一篇与下一篇' : 'Pagination'}>
+        {prevDoc && (
+          <a class="pager-link prev" href={docHref(prevDoc.data.slugId)}>
+            <span class="pager-label">{isZh ? '← 上一篇' : '← Previous'}</span>
+            <span class="pager-title">{prevDoc.data.title}</span>
+          </a>
+        )}
+        {nextDoc && (
+          <a class="pager-link next" href={docHref(nextDoc.data.slugId)}>
+            <span class="pager-label">{isZh ? '下一篇 →' : 'Next →'}</span>
+            <span class="pager-title">{nextDoc.data.title}</span>
+          </a>
+        )}
+      </nav>
+    </article>
+
+    {visibleHeadings.length > 0 && (
+      <aside class="docs-toc" aria-label={isZh ? '本页目录' : 'On this page'}>
+        <div class="docs-toc-title">{isZh ? '本页目录' : 'On this page'}</div>
+        <ul>
+          {visibleHeadings.map((h) => (
+            <li class={`depth-${h.depth}`}>
+              <a href={`#${h.slug}`}>{h.text}</a>
+            </li>
+          ))}
+        </ul>
+      </aside>
+    )}
+  </div>
+</BaseLayout>

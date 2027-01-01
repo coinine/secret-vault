@@ -1,0 +1,15 @@
+---
+const base = import.meta.env.BASE_URL;
+const target = `${base}docs/getting-started/`;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="refresh" content={`0;url=${target}`} />
+    <title>Redirecting to Documentation…</title>
+  </head>
+  <body>
+    <p><a href={target}>Continue to Getting Started</a></p>
+  </body>
+</html>

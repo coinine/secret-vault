@@ -1,0 +1,109 @@
+---
+interface Props {
+  lang: 'en' | 'zh';
+  currentPath: string;
+  altLangPath: string;
+}
+
+const { lang, currentPath, altLangPath } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const isZh = lang === 'zh';
+
+const navItems = isZh
+  ? [
+      { label: '首页', href: `${base}zh/`, match: 'home' },
+      { label: '快速开始', href: `${base}zh/docs/getting-started/`, match: '/zh/docs/getting-started/' },
+      { label: '镜像仓库', href: `${base}zh/docs/container-registry/`, match: '/zh/docs/container-registry/' },
+      { label: 'AI 与 MCP', href: `${base}zh/docs/ai-agent/`, match: '/zh/docs/ai-agent/' },
+      { label: 'API 参考', href: `${base}zh/docs/api-reference/`, match: '/zh/docs/api-reference/' },
+      { label: 'GitHub', href: 'https://github.com/coinine/secret-vault', external: true },
+    ]
+  : [
+      { label: 'Overview', href: `${base}`, match: 'home' },
+      { label: 'Quick Start', href: `${base}docs/getting-started/`, match: '/docs/getting-started/' },
+      { label: 'Registry & CI', href: `${base}docs/container-registry/`, match: '/docs/container-registry/' },
+      { label: 'AI & MCP', href: `${base}docs/ai-agent/`, match: '/docs/ai-agent/' },
+      { label: 'API Reference', href: `${base}docs/api-reference/`, match: '/docs/api-reference/' },
+      { label: 'GitHub', href: 'https://github.com/coinine/secret-vault', external: true },
+    ];
+
+function isCurrent(item: { href: string; match?: string; external?: boolean }) {
+  if (item.external) return false;
+  if (item.match === 'home') {
+    return currentPath === '/' || currentPath === '/zh/';
+  }
+  return currentPath === item.match;
+}
+---
+
+<header class="site-header">
+  <div class="header-inner">
+    <a class="site-logo" href={isZh ? `${base}zh/` : base}>
+      <svg width="24" height="24" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="#0f172a" />
+        <path d="M16 5.5L7.5 9.2v6.6c0 5.3 3.6 9.8 8.5 11.2 4.9-1.4 8.5-5.9 8.5-11.2V9.2L16 5.5z" stroke="#2dd4bf" stroke-width="2" stroke-linejoin="round" />
+        <circle cx="16" cy="15" r="2.5" stroke="#f8fafc" stroke-width="1.8" />
+        <path d="M16 17.5v3.2" stroke="#f8fafc" stroke-width="1.8" stroke-linecap="round" />
+      </svg>
+      <span>Secret Vault</span>
+    </a>
+
+    <nav class="site-nav" aria-label={isZh ? '主导航' : 'Primary'}>
+      <button
+        class="menu-button"
+        type="button"
+        popovertarget="site-menu"
+        popovertargetaction="toggle"
+        aria-controls="site-menu"
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <line x1="4" y1="7" x2="20" y2="7" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+          <line x1="4" y1="17" x2="20" y2="17" />
+        </svg>
+        <span>{isZh ? '菜单' : 'Menu'}</span>
+      </button>
+
+      <ul id="site-menu" class="site-menu" popover="auto">
+        {navItems.map((item) => (
+          <li>
+            <a
+              href={item.href}
+              aria-current={isCurrent(item) ? 'page' : undefined}
+              target={item.external ? '_blank' : undefined}
+              rel={item.external ? 'noopener noreferrer' : undefined}
+            >
+              {item.label}
+              {item.external && (
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 17L17 7M7 7h10v10" />
+                </svg>
+              )}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+
+    <div class="header-actions">
+      <a class="lang-switch" href={altLangPath} hreflang={isZh ? 'en' : 'zh-CN'}>
+        {isZh ? 'EN' : '中文'}
+      </a>
+      <button id="theme-toggle" class="theme-toggle" type="button">
+        <span class="icon-to-dark">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+          <span class="sr-only">{isZh ? '切换到深色模式' : 'Switch to dark theme'}</span>
+        </span>
+        <span class="icon-to-light">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+          <span class="sr-only">{isZh ? '切换到浅色模式' : 'Switch to light theme'}</span>
+        </span>
+      </button>
+    </div>
+  </div>
+</header>

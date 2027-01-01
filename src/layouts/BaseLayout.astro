@@ -1,0 +1,196 @@
+---
+import '../styles/global.css';
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+
+interface Props {
+  title: string;
+  description: string;
+  lang: 'en' | 'zh';
+  currentPath: string;
+  altLangPath: string;
+}
+
+const { title, description, lang, currentPath, altLangPath } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const fullTitle = `${title} — Secret Vault Gateway`;
+---
+
+<!doctype html>
+<html lang={lang === 'zh' ? 'zh-CN' : 'en'}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script is:inline>
+      try {
+        var s = localStorage.getItem('color-scheme');
+        if (s === 'light' || s === 'dark') {
+          document.querySelector('meta[name="color-scheme"]').content = s;
+        }
+      } catch (e) {}
+    </script>
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="icon" type="image/svg+xml" href={`${base}favicon.svg`} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <a class="skip-link" href="#main-content">
+      {lang === 'zh' ? '跳转到正文' : 'Skip to content'}
+    </a>
+
+    <Header lang={lang} currentPath={currentPath} altLangPath={altLangPath} />
+
+    <main id="main-content">
+      <slot />
+    </main>
+
+    <Footer lang={lang} />
+
+    <script is:inline>
+      // 1. Two-state dark mode toggle (follows modern-web-guidance dark-mode-toggle)
+      (function () {
+        var meta = document.querySelector('meta[name="color-scheme"]');
+        var btn = document.getElementById('theme-toggle');
+        if (!meta || !btn) return;
+
+        function getSystemScheme() {
+          return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+
+        function getRenderedScheme() {
+          var c = meta.content;
+          if (c === 'light' || c === 'dark') return c;
+          return getSystemScheme();
+        }
+
+        btn.addEventListener('click', function () {
+          var target = getRenderedScheme() === 'dark' ? 'light' : 'dark';
+          var sys = getSystemScheme();
+          try {
+            if (target === sys) {
+              localStorage.removeItem('color-scheme');
+              meta.content = 'light dark';
+            } else {
+              localStorage.setItem('color-scheme', target);
+              meta.content = target;
+            }
+          } catch (e) {
+            meta.content = target === sys ? 'light dark' : target;
+          }
+        });
+
+        window.addEventListener('storage', function (ev) {
+          if (ev.key === 'color-scheme') {
+            meta.content = ev.newValue === 'light' || ev.newValue === 'dark' ? ev.newValue : 'light dark';
+          }
+        });
+      })();
+
+      // 2. Responsive single-tree navbar with native Popover (modern-web-guidance navbar)
+      (function () {
+        var header = document.querySelector('.site-header');
+        var inner = header && header.querySelector('.header-inner');
+        var menu = document.getElementById('site-menu');
+        if (!header || !inner || !menu) return;
+
+        var lastCollapsedWidth = 0;
+
+        function updateNav(force) {
+          var isCurrentlyWide = header.classList.contains('is-wide');
+          var width = header.clientWidth;
+          if (!force && !isCurrentlyWide && width <= lastCollapsedWidth) return;
+
+          var wasOpen = false;
+          try {
+            wasOpen = !isCurrentlyWide && menu.matches(':popover-open');
+          } catch (e) {}
+
+          header.classList.add('is-measuring');
+          header.classList.add('is-wide');
+          menu.removeAttribute('popover');
+
+          var fits = inner.scrollWidth <= inner.clientWidth + 1;
+
+          if (!fits) {
+            header.classList.remove('is-wide');
+            menu.setAttribute('popover', 'auto');
+            lastCollapsedWidth = width;
+            if (wasOpen && typeof menu.showPopover === 'function') {
+              try { menu.showPopover(); } catch (e) {}
+            }
+          } else {
+            lastCollapsedWidth = 0;
+          }
+
+          requestAnimationFrame(function () {
+            header.classList.remove('is-measuring');
+          });
+        }
+
+        if (typeof ResizeObserver !== 'undefined') {
+          var ro = new ResizeObserver(function () { updateNav(false); });
+          ro.observe(header);
+          ro.observe(menu);
+        }
+        updateNav(true);
+      })();
+
+      // 3. Copy buttons for all code blocks + responsive table wrappers
+      (function () {
+        var isZh = document.documentElement.lang === 'zh-CN';
+        document.querySelectorAll('.prose pre, pre.code-sample').forEach(function (pre) {
+          if (pre.parentElement && pre.parentElement.classList.contains('code-block-wrap')) return;
+          var wrap = document.createElement('div');
+          wrap.className = 'code-block-wrap';
+          pre.parentNode.insertBefore(wrap, pre);
+          wrap.appendChild(pre);
+
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'copy-btn';
+          btn.textContent = isZh ? '复制' : 'Copy';
+          btn.addEventListener('click', function () {
+            var text = pre.innerText;
+            navigator.clipboard.writeText(text).then(function () {
+              btn.dataset.copied = 'true';
+              btn.textContent = isZh ? '已复制' : 'Copied';
+              setTimeout(function () {
+                btn.dataset.copied = 'false';
+                btn.textContent = isZh ? '复制' : 'Copy';
+              }, 1800);
+            });
+          });
+          wrap.appendChild(btn);
+        });
+
+        // Wrap markdown tables for @container stacked mobile layout
+        document.querySelectorAll('.prose table').forEach(function (table) {
+          if (table.closest('.table-wrapper')) return;
+          var wrapper = document.createElement('div');
+          wrapper.className = 'table-wrapper';
+          wrapper.tabIndex = 0;
+          wrapper.setAttribute('role', 'region');
+          wrapper.setAttribute('aria-label', isZh ? '数据表格' : 'Data table');
+          table.parentNode.insertBefore(wrapper, table);
+          wrapper.appendChild(table);
+
+          var headers = Array.from(table.querySelectorAll('thead th')).map(function (th) {
+            return th.textContent.trim();
+          });
+          table.querySelectorAll('tbody tr').forEach(function (tr) {
+            Array.from(tr.children).forEach(function (cell, idx) {
+              if (headers[idx]) cell.setAttribute('data-label', headers[idx]);
+            });
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>
