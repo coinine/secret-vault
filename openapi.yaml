@@ -1333,7 +1333,7 @@ components:
           type: boolean
         server_url:
           type: string
-          example: http://vaultwarden:80
+          example: https://vaultwarden:80
         email:
           type: string
         reachable:

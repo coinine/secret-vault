@@ -168,8 +168,8 @@ curl -fsS --noproxy '*' http://127.0.0.1:4789/health
 | `403 forbidden: non-local Host header rejected` | 请求头 `Host` 不是 `127.0.0.1`、`localhost`、`[::1]`、`::1` 或 `vault-gateway` | 请通过 `http://127.0.0.1:4789` 本机地址调用。 |
 | `401 unauthorized: invalid Bearer token` | `.env` 配置了 `GATEWAY_API_TOKEN` | 请求头携带 `Authorization: Bearer <token>`。 |
 | 访问 `127.0.0.1` 卡住或报代理错误 | 终端环境变量设了 `HTTP_PROXY` / `HTTPS_PROXY` | 加上 `--noproxy '*'`，或配置 `NO_PROXY=127.0.0.1,localhost`。 |
-| 重启后 `health: starting` 持续约一分钟 | 容器首次 `HEALTHCHECK` 尚未触发（`vaultwarden` 默认 60s） | 直接请求 `http://127.0.0.1:4789/health` 或 `http://127.0.0.1:8222/alive` 验证。 |
+| 重启后 `health: starting` 持续约一分钟 | 容器首次 `HEALTHCHECK` 尚未触发（`vaultwarden` 默认 60s） | 直接请求 `http://127.0.0.1:4789/health` 或 `https://127.0.0.1:8222/alive`（`curl -fkS`）验证。 |
 | `aes-gcm authentication failed` | `.master.key` / `MASTER_KEY_HEX` 与数据库不匹配 | 恢复加密该数据库时对应的原始主密钥。 |
-| Vaultwarden 同步返回 HTTP 401/400 | 账号尚未注册或密码不匹配 | 访问 `http://127.0.0.1:8222` 确认账号，核对 `.env` 后执行 `docker compose up -d`。 |
+| Vaultwarden 同步返回 HTTP 401/400 | 账号尚未注册或密码不匹配 | 访问 `https://127.0.0.1:8222` 确认账号，核对 `.env` 后执行 `docker compose up -d`。 |
 | 录入返回 `400 validation error` | `title` 为空、`content`/`fields`/`files` 全空、base64 非法或单文件 > 10 MB | 补齐必填项，确保附件解码后 ≤ 10 MB。 |
 | 删除或升级为 `auto` 返回 `403` | 缺失 `user_confirmed=true` | 先经用户明确确认，再传 `user_confirmed=true`。 |

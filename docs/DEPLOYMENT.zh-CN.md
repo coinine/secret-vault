@@ -78,10 +78,12 @@ DATA_DIR=./data BIND_ADDR=127.0.0.1:4789 ./target/release/secret-vault-gateway
 | `APPROVAL_MODE` | `chat` | `chat` 在 `user_confirmed=true` 后直接放行 `ask` 条目；`approve` 额外生成待审单并要求人工调 `POST /api/approvals/{id}/resolve`。 |
 | `GATEWAY_API_TOKEN` | *（空）* | 可选：设置后除 `GET /health` 外所有接口均需带 `Authorization: Bearer <token>`。 |
 | `MASTER_KEY_HEX` | *（空）* | 可选：64 位十六进制（32 字节）主密钥（KEK）；留空则自动生成 `./data/.master.key`（`0600`）。 |
-| `VW_URL` | `http://vaultwarden:80` | 网关可访问的 Vaultwarden 内网地址。 |
+| `VW_URL` | `https://vaultwarden:80` | 网关可访问的 Vaultwarden 内网 HTTPS 地址。 |
 | `VW_EMAIL` | *（空）* | 用于双向加密同步的 Vaultwarden 账号邮箱。 |
 | `VW_PASSWORD` | *（空）* | 对应 Vaultwarden 主密码。 |
 | `VW_DEFAULT_POLICY` | `ask` | 从 Vaultwarden 新拉取条目的默认 `ai_policy`（`ask` / `auto` / `deny`）。 |
+| `VW_TLS_INSECURE` | `true` | 允许本机自签或 `mkcert` TLS 证书连接同编排 Vaultwarden；对接公网 CA 证书时可设为 `false`。 |
+| `VW_CLIENT_VERSION` | `2026.11.5` | 发送给 Vaultwarden `1.38+` 的 `Bitwarden-Client-Version` 协议版本头。 |
 | `VW_SIGNUPS_ALLOWED` | `true` | 传给 Vaultwarden 的 `SIGNUPS_ALLOWED`；注册完本机账号后建议立即改为 `false`。 |
 | `RUST_LOG` | `secret_vault_gateway=info` | 日志级别过滤（如 `secret_vault_gateway=debug`）。 |
 
@@ -99,8 +101,18 @@ openssl rand -base64 32
 
 ## 启用本机 Vaultwarden 双向同步（可选）
 
+> **本机 HTTPS 说明**：新版 Vaultwarden（Web Vault `2026.6+`）前端强制要求所有请求走 `https://`（否则会提示 `Insecure URL not allowed. All URLs must use HTTPS.`）。`docker-compose.yml` 已在首次启动时自动生成 `./data/tls/{cert.pem,key.pem}` 自签证书并启用 `ROCKET_TLS`。
+>
+> **（可选）使用 `mkcert` 让浏览器免安全警告直接信任：**
+> ```bash
+> mkcert -install
+> mkdir -p ./data/tls
+> mkcert -cert-file ./data/tls/cert.pem -key-file ./data/tls/key.pem 127.0.0.1 localhost ::1 vaultwarden
+> docker compose restart vaultwarden
+> ```
+
 1. 启动编排（`docker compose up -d --build`）。
-2. 浏览器访问 `http://127.0.0.1:8222` 注册本机 Vaultwarden 账号。
+2. 浏览器访问 `https://127.0.0.1:8222` 注册本机 Vaultwarden 账号。
 3. 编辑 `.env`：
    ```dotenv
    VW_EMAIL=you@example.local
@@ -153,7 +165,7 @@ curl -fsS --noproxy '*' \
 
 ```bash
 curl -fsS --noproxy '*' http://127.0.0.1:4789/health
-curl -fsS --noproxy '*' http://127.0.0.1:8222/alive
+curl -fkS --noproxy '*' https://127.0.0.1:8222/alive
 ```
 
 ---

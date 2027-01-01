@@ -283,11 +283,57 @@ pub struct VaultwardenBridge {
 }
 
 impl VaultwardenBridge {
-    pub fn new(config: AppConfig) -> Self {
-        let http = reqwest::Client::builder()
+    /// is_local_vw_url：判断目标地址是否为本机回环或同编排内网容器，用于自动绕过外部系统代理（单一职责）。
+    pub fn is_local_vw_url(url: &str) -> bool {
+        let rest = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .unwrap_or(url);
+        let authority = rest.split('/').next().unwrap_or("");
+        let host = if authority.starts_with('[') {
+            authority
+                .split(']')
+                .next()
+                .map(|h| format!("{}]", h))
+                .unwrap_or_default()
+        } else {
+            authority.split(':').next().unwrap_or("").to_ascii_lowercase()
+        };
+        matches!(
+            host.as_str(),
+            "127.0.0.1" | "localhost" | "[::1]" | "vaultwarden" | "secret-vault-vaultwarden"
+        )
+    }
+
+    /// build_http_client：统一构建携带 Bitwarden 协议头、本机 TLS 策略及代理绕过规则的 HTTP 客户端（单一职责 / DRY）。
+    /// 依赖：AppConfig、reqwest。不负责：认证状态与密文加解密。
+    fn build_http_client(config: &AppConfig) -> reqwest::Client {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            reqwest::header::HeaderName::from_static("bitwarden-client-name"),
+            reqwest::header::HeaderValue::from_static("web"),
+        );
+        let version_val = reqwest::header::HeaderValue::from_str(&config.vw_client_version)
+            .unwrap_or_else(|_| reqwest::header::HeaderValue::from_static("2026.11.5"));
+        headers.insert(
+            reqwest::header::HeaderName::from_static("bitwarden-client-version"),
+            version_val,
+        );
+
+        let mut builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
-            .build()
-            .expect("reqwest client build");
+            .default_headers(headers)
+            .danger_accept_invalid_certs(config.vw_tls_insecure);
+
+        if Self::is_local_vw_url(&config.vw_url) {
+            builder = builder.no_proxy();
+        }
+
+        builder.build().expect("reqwest client build")
+    }
+
+    pub fn new(config: AppConfig) -> Self {
+        let http = Self::build_http_client(&config);
         Self { http, config }
     }
 
@@ -316,7 +362,7 @@ impl VaultwardenBridge {
                 email: self.config.vw_email.clone(),
                 reachable: true,
                 authenticated: false,
-                detail: "Vaultwarden 容器运行中，尚未在环境变量配置 VW_EMAIL / VW_PASSWORD（可先访问 http://127.0.0.1:8222 注册本地账号）".to_string(),
+                detail: "Vaultwarden 容器运行中，尚未在环境变量配置 VW_EMAIL / VW_PASSWORD（可先访问 https://127.0.0.1:8222 注册本地账号）".to_string(),
             };
         }
 

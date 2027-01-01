@@ -80,10 +80,12 @@ Note that when running outside Docker, set `BIND_ADDR=127.0.0.1:4789` explicitly
 | `APPROVAL_MODE` | `chat` | `chat` grants `ask` items after `user_confirmed=true`; `approve` additionally creates pending approval tickets requiring `POST /api/approvals/{id}/resolve`. |
 | `GATEWAY_API_TOKEN` | *(empty)* | Optional Bearer token required on every route except `GET /health`. Strongly recommended on shared hosts. |
 | `MASTER_KEY_HEX` | *(empty)* | Optional 64-hex-char (32-byte) master key (KEK). When empty, `./data/.master.key` (`0600`) is auto-generated on first start. |
-| `VW_URL` | `http://vaultwarden:80` | Vaultwarden base URL reachable from the gateway. |
+| `VW_URL` | `https://vaultwarden:80` | Vaultwarden base URL reachable from the gateway. |
 | `VW_EMAIL` | *(empty)* | Vaultwarden account email for E2E sync. |
 | `VW_PASSWORD` | *(empty)* | Vaultwarden master password for E2E sync. |
 | `VW_DEFAULT_POLICY` | `ask` | Default `ai_policy` (`ask` / `auto` / `deny`) assigned to newly pulled Vaultwarden ciphers. |
+| `VW_TLS_INSECURE` | `true` | Accept local self-signed / `mkcert` TLS certificates when talking to `VW_URL`. Set to `false` for public CA-signed servers. |
+| `VW_CLIENT_VERSION` | `2026.11.5` | `Bitwarden-Client-Version` header sent to Vaultwarden `1.38+`. |
 | `VW_SIGNUPS_ALLOWED` | `true` | Compose variable forwarded to Vaultwarden `SIGNUPS_ALLOWED`. Set to `false` right after creating your account. |
 | `RUST_LOG` | `secret_vault_gateway=info` | Tracing filter expression (e.g. `secret_vault_gateway=debug`). |
 
@@ -101,8 +103,18 @@ openssl rand -base64 32
 
 ## Setting Up Co-located Vaultwarden (Optional)
 
+> **Why HTTPS on localhost?** Bitwarden Web Vault `2026.6+` (bundled in `vaultwarden/server:latest`) requires `https://` for every request (`Insecure URL not allowed. All URLs must use HTTPS.`). On first boot, `docker-compose.yml` automatically generates an ECDSA SAN certificate under `./data/tls/{cert.pem,key.pem}` and enables `ROCKET_TLS`.
+>
+> **Optional zero-warning browser certificate (`mkcert`):**
+> ```bash
+> mkcert -install
+> mkdir -p ./data/tls
+> mkcert -cert-file ./data/tls/cert.pem -key-file ./data/tls/key.pem 127.0.0.1 localhost ::1 vaultwarden
+> docker compose restart vaultwarden
+> ```
+
 1. Start the stack (`docker compose up -d --build`).
-2. Open `http://127.0.0.1:8222` in your browser and register your local Vaultwarden account.
+2. Open `https://127.0.0.1:8222` in your browser and register your local Vaultwarden account.
 3. Update `.env`:
    ```dotenv
    VW_EMAIL=you@example.local
@@ -155,7 +167,7 @@ Seeing `health: starting` in `docker ps` or a container UI for up to 60 seconds 
 
 ```bash
 curl -fsS --noproxy '*' http://127.0.0.1:4789/health
-curl -fsS --noproxy '*' http://127.0.0.1:8222/alive
+curl -fkS --noproxy '*' https://127.0.0.1:8222/alive
 ```
 
 ---

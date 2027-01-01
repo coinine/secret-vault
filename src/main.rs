@@ -115,13 +115,27 @@ mod tests {
             approval_mode,
             api_token: None,
             master_key_hex: None,
-            vw_url: "http://127.0.0.1:1".into(),
+            vw_url: "https://127.0.0.1:1".into(),
             vw_email: String::new(),
             vw_password: String::new(),
             vw_default_policy: AiPolicy::Ask,
+            vw_tls_insecure: true,
+            vw_client_version: "2026.11.5".into(),
         };
         let vw = Arc::new(VaultwardenBridge::new(cfg.clone()));
         VaultService::new(store, vw, cfg, "test-memory")
+    }
+
+    #[test]
+    fn config_bool_and_local_vw_url_detection() {
+        assert!(AppConfig::parse_bool(None, true));
+        assert!(!AppConfig::parse_bool(Some("false"), true));
+        assert!(!AppConfig::parse_bool(Some("0"), true));
+        assert!(AppConfig::parse_bool(Some("true"), false));
+        assert!(VaultwardenBridge::is_local_vw_url("https://vaultwarden:80"));
+        assert!(VaultwardenBridge::is_local_vw_url("https://127.0.0.1:8222"));
+        assert!(VaultwardenBridge::is_local_vw_url("https://[::1]:8222"));
+        assert!(!VaultwardenBridge::is_local_vw_url("https://vault.example.com"));
     }
 
     #[test]

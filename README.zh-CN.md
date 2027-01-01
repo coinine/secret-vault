@@ -43,7 +43,8 @@ curl -fsS --noproxy '*' http://127.0.0.1:4789/health
 
 - `./data/vault.sqlite`：SQLite 加密密码库、FTS5 元数据索引、审批单、租约与审计日志
 - `./data/.master.key`：自动生成的本机 `0600` 主加密密钥（也可通过环境变量 `MASTER_KEY_HEX` 注入）
-- `./data/vaultwarden/`：本机 Vaultwarden 数据目录（浏览器访问 `http://127.0.0.1:8222`）
+- `./data/vaultwarden/`：本机 Vaultwarden 数据目录（浏览器访问 `https://127.0.0.1:8222`）
+- `./data/tls/`：Vaultwarden 本机 HTTPS 自签证书与私钥（支持替换为 `mkcert` 受信任证书实现浏览器零警告）
 
 > **重要提醒**：请将 `./data/.master.key` 与 `./data/vault.sqlite` 分开备份；丢失主密钥将无法解密历史数据。
 

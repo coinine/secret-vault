@@ -17,9 +17,21 @@ pub struct AppConfig {
     pub vw_email: String,
     pub vw_password: String,
     pub vw_default_policy: AiPolicy,
+    pub vw_tls_insecure: bool,
+    pub vw_client_version: String,
 }
 
 impl AppConfig {
+    /// parse_bool：解析布尔环境变量字符串（单一职责）。依赖：无。不负责：读取进程环境或副作用。
+    pub fn parse_bool(raw: Option<&str>, default: bool) -> bool {
+        match raw.map(|s| s.trim().to_ascii_lowercase()) {
+            Some(v) if matches!(v.as_str(), "1" | "true" | "yes" | "on") => true,
+            Some(v) if matches!(v.as_str(), "0" | "false" | "no" | "off") => false,
+            _ => default,
+        }
+    }
+
+    /// from_env：从进程环境变量构建不可变运行配置（单一职责）。依赖：std::env、AiPolicy。不负责：网络或存储初始化。
     pub fn from_env() -> Self {
         let bind_addr = env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:4789".to_string());
         let data_dir = PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "./data".to_string()));
@@ -41,7 +53,7 @@ impl AppConfig {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
         let vw_url = env::var("VW_URL")
-            .unwrap_or_else(|_| "http://vaultwarden:80".to_string())
+            .unwrap_or_else(|_| "https://vaultwarden:80".to_string())
             .trim()
             .trim_end_matches('/')
             .to_string();
@@ -51,6 +63,12 @@ impl AppConfig {
             &env::var("VW_DEFAULT_POLICY").unwrap_or_else(|_| "ask".to_string()),
         )
         .unwrap_or(AiPolicy::Ask);
+        let vw_tls_insecure = Self::parse_bool(env::var("VW_TLS_INSECURE").ok().as_deref(), true);
+        let vw_client_version = env::var("VW_CLIENT_VERSION")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "2026.11.5".to_string());
 
         Self {
             bind_addr,
@@ -62,6 +80,8 @@ impl AppConfig {
             vw_email,
             vw_password,
             vw_default_policy,
+            vw_tls_insecure,
+            vw_client_version,
         }
     }
 

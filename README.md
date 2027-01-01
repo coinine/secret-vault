@@ -45,7 +45,8 @@ Persistent host data lives strictly inside `./data/` (excluded via `.gitignore` 
 
 - `./data/vault.sqlite` — Encrypted secret envelopes, FTS5 metadata index, approval tickets, leases, and audit logs
 - `./data/.master.key` — Auto-generated `0600` local master key (optional override via `MASTER_KEY_HEX`)
-- `./data/vaultwarden/` — Local Vaultwarden database and state (`http://127.0.0.1:8222`)
+- `./data/vaultwarden/` — Local Vaultwarden database and state (`https://127.0.0.1:8222`)
+- `./data/tls/` — Auto-generated local TLS certificate & key for Vaultwarden HTTPS (or custom `mkcert` certificates)
 
 > **Important:** Back up `./data/.master.key` separately from `./data/vault.sqlite`. Losing the master key makes encrypted payloads unrecoverable.
 

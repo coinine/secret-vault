@@ -169,8 +169,8 @@ If an upgrade misbehaves, check out the previous commit/tag and run `docker comp
 | `403 forbidden: non-local Host header rejected` | Request used an IP/hostname other than `127.0.0.1`, `localhost`, `[::1]`, `::1`, or `vault-gateway` | Call via `http://127.0.0.1:4789` directly. |
 | `401 unauthorized: invalid Bearer token` | `GATEWAY_API_TOKEN` is set in `.env` | Send `Authorization: Bearer <token>`. |
 | `curl` hangs or returns proxy error on `127.0.0.1` | Shell exports `HTTP_PROXY` / `HTTPS_PROXY` | Add `--noproxy '*'` or configure `NO_PROXY=127.0.0.1,localhost`. |
-| Container shows `health: starting` for ~60s | Normal wait before Docker's first `HEALTHCHECK` tick (especially `vaultwarden`) | Query `http://127.0.0.1:4789/health` or `http://127.0.0.1:8222/alive` directly. |
+| Container shows `health: starting` for ~60s | Normal wait before Docker's first `HEALTHCHECK` tick (especially `vaultwarden`) | Query `http://127.0.0.1:4789/health` or `https://127.0.0.1:8222/alive` (`curl -fkS`) directly. |
 | `aes-gcm authentication failed` | `.master.key` or `MASTER_KEY_HEX` does not match the key used to encrypt `vault.sqlite` | Restore the original `.master.key` or `MASTER_KEY_HEX` that belongs to that database backup. |
-| Vaultwarden sync returns HTTP 401/400 | Incorrect `VW_EMAIL` / `VW_PASSWORD` or account not yet created | Register at `http://127.0.0.1:8222`, verify credentials in `.env`, then run `docker compose up -d`. |
+| Vaultwarden sync returns HTTP 401/400 | Incorrect `VW_EMAIL` / `VW_PASSWORD` or account not yet created | Register at `https://127.0.0.1:8222`, verify credentials in `.env`, then run `docker compose up -d`. |
 | `400 validation error` on save | Empty `title`, missing `content`/`fields`/`files`, invalid base64, or file > 10 MB | Provide non-empty `title` and at least one payload field; keep decoded attachments ≤ 10 MB. |
 | `403` on delete or promoting to `auto` | Missing `user_confirmed=true` | Confirm with the user first and pass `user_confirmed=true`. |
