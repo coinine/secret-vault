@@ -15,17 +15,21 @@ Secret Vault Gateway 在 `docker-compose.yml` 中同编排了本机 **Vaultwarde
 
 ## 启用步骤
 
+> **本机 HTTPS 说明**：新版 Vaultwarden（Web Vault `2026.6+`）前端要求所有请求必须走 `https://`（否则提示 `Insecure URL not allowed. All URLs must use HTTPS.`）。`docker-compose.yml` 会在首次启动时自动生成 `./data/tls/{cert.pem,key.pem}` 自签证书并启用 `ROCKET_TLS`；如需浏览器免安全警告，可使用 `mkcert -cert-file ./data/tls/cert.pem -key-file ./data/tls/key.pem 127.0.0.1 localhost ::1 vaultwarden` 生成本机受信任证书后重启 `vaultwarden`。
+
 1. 启动双容器：
    ```bash
    docker compose up -d
    ```
-2. 浏览器访问 `http://127.0.0.1:8222` 注册你的本机 Vaultwarden 账号。
+2. 浏览器访问 `https://127.0.0.1:8222` 注册你的本机 Vaultwarden 账号。
 3. 编辑本地 `.env`：
    ```dotenv
-   VW_URL=http://vaultwarden:80
+   VW_URL=https://vaultwarden:80
    VW_EMAIL=you@example.local
    VW_PASSWORD=<你的本机 Vaultwarden 主密码>
    VW_DEFAULT_POLICY=ask
+   VW_TLS_INSECURE=true
+   VW_CLIENT_VERSION=2026.11.5
    VW_SIGNUPS_ALLOWED=false
    ```
 4. 重建容器使配置生效并关闭公开注册：

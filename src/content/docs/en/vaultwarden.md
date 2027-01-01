@@ -15,17 +15,21 @@ section: Advanced
 
 ## Setup Steps
 
+> **Localhost HTTPS:** Bitwarden Web Vault `2026.6+` requires `https://` for every request (`Insecure URL not allowed. All URLs must use HTTPS.`). On first boot, `docker-compose.yml` automatically generates `./data/tls/{cert.pem,key.pem}` and enables `ROCKET_TLS`. For zero browser warnings, run `mkcert -cert-file ./data/tls/cert.pem -key-file ./data/tls/key.pem 127.0.0.1 localhost ::1 vaultwarden` and restart `vaultwarden`.
+
 1. Start the stack:
    ```bash
    docker compose up -d
    ```
-2. Open `http://127.0.0.1:8222` in your browser and register your local Vaultwarden account.
+2. Open `https://127.0.0.1:8222` in your browser and register your local Vaultwarden account.
 3. Update `.env`:
    ```dotenv
-   VW_URL=http://vaultwarden:80
+   VW_URL=https://vaultwarden:80
    VW_EMAIL=you@example.local
    VW_PASSWORD=<YOUR_LOCAL_VAULTWARDEN_MASTER_PASSWORD>
    VW_DEFAULT_POLICY=ask
+   VW_TLS_INSECURE=true
+   VW_CLIENT_VERSION=2026.11.5
    VW_SIGNUPS_ALLOWED=false
    ```
 4. Recreate the containers so signups are disabled and credentials load:
